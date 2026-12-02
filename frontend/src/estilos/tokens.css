@@ -1,25 +1,23 @@
 :root {
-  --color-primario: #0056b3;
-  --color-secundario: #00a859;
-  --color-fondo: #f4f7fa;
-  --color-superficie: #ffffff;
-  --color-texto: #1e293b;
-  --color-texto-suave: #64748b;
-  --color-alerta: #f59e0b;
-  --color-error: #dc2626;
-  --fuente-principal: 'Inter', system-ui, -apple-system, sans-serif;
-  --radio-borde: 8px;
-}
+  /* Paleta Oficial Nettplus (Manual de Cromática) */
+  --color-primario: #233A84;
+  --color-primario-oscuro: #192B63;
+  --color-acento: #73B542;
+  --color-acento-hover: #5E9A32;
+  --color-amarillo: #FDEA18;
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+  /* Degradado Oficial 111° (70% Azul / 30% Verde) */
+  --gradiente-nettplus: linear-gradient(111deg, #233A84 70%, #73B542 100%);
 
-body {
-  font-family: var(--fuente-principal);
-  background: var(--color-fondo);
-  color: var(--color-texto);
-  min-width: 1366px;
+  /* Superficies y Texto */
+  --color-fondo: #F4F7FA;
+  --color-superficie: #FFFFFF;
+  --color-borde: #CBD5E1;
+  --color-texto: #0F172A;
+  --color-texto-suave: #64748B;
+
+  /* Tipografía y Radios */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --radius-md: 10px;
+  --radius-lg: 14px;
 }
