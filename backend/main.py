@@ -3,6 +3,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from base_datos import Base, SessionLocal, engine
 from control.auth_ctrl import router as auth_router
+from control.importacion_ctrl import router as importacion_router
+from control.consulta_ctrl import router as consulta_router
 from entidad.tablas import Area, ConfiguracionReglas, Usuario
 from seguridad import generar_hash
 
@@ -36,6 +38,8 @@ def inicializar_sistema():
         db.close()
 
 app.include_router(auth_router)
+app.include_router(importacion_router)
+app.include_router(consulta_router)
 
 @app.get("/api/health")
 def estado():
