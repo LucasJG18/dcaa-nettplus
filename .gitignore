@@ -14,3 +14,9 @@ dist/
 *.xlsx
 *.pdf
 .DS_Store
+
+muestras/
+*.xlsx
+*.zip
+.env
+.venv/
