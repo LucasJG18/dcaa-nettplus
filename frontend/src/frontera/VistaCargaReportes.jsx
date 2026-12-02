@@ -38,6 +38,27 @@ function formatearTamano(bytes) {
   const kb = Math.max(1, Math.round(bytes / 1024));
   return `${kb} KB`;
 }
+const API = 'http://localhost:8000';
+
+async function llamarImportacion(ruta, file) {
+  const token = localStorage.getItem('dcaa_token');
+  const fd = new FormData();
+  fd.append('archivo', file);
+  const resp = await fetch(`${API}${ruta}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: fd,
+  });
+  let data = null;
+  try { data = await resp.json(); } catch { data = null; }
+  if (!resp.ok) {
+    const det = data?.detail;
+    const msg = typeof det === 'string' ? det : 'No se pudo procesar el archivo.';
+    throw new Error(resp.status === 401 ? `${msg}. Vuelve a iniciar sesión.` : msg);
+  }
+  return data;
+}
+
 
 export default function VistaCargaReportes({ onCargaCompletada, onIrADashboard }) {
   const [archivos, setArchivos] = useState({});
@@ -111,7 +132,10 @@ export default function VistaCargaReportes({ onCargaCompletada, onIrADashboard }
     setProcesando(true);
     setPasoActual(2); // Paso 2: Validar estructura
 
-    await new Promise((r) => setTimeout(r, 450));
+    const formatoFecha = () =>
+      new Date().toLocaleString('es-EC', {
+        day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+      });
 
     const lista = Object.values(archivos);
     const invalidos = lista.filter((a) => !a.valido);
@@ -119,50 +143,55 @@ export default function VistaCargaReportes({ onCargaCompletada, onIrADashboard }
     if (invalidos.length > 0) {
       setProcesando(false);
       setResultado({
-        fechaHora: new Date().toLocaleString('es-EC', {
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
+        fechaHora: formatoFecha(),
         registrosProcesados: 0,
         erroresEstructura: invalidos.length,
         idsDesconocidos: 0,
         estado: 'Rechazado',
-        detalleError: `Formato inválido en: ${invalidos.map((i) => i.nombre).join(', ')}. Solo se admiten archivos .xlsx o .xls.`,
+        detalleError: `Formato inválido en: ${invalidos.map((i) => i.nombre).join(', ')}. Solo se admiten archivos .xlsx.`,
       });
       return;
     }
 
-    // Paso 3: Procesar y guardar
+    const fallos = [];
+    const aceptados = [];
+    let erroresFilas = 0;
+    let idsDesconocidos = 0;
+
+    // Paso 2: vista previa real en el backend (no guarda nada)
+    for (const a of lista) {
+      try {
+        const prev = await llamarImportacion('/api/v1/imports/preview', a.file);
+        erroresFilas += prev.resumen.errores;
+        idsDesconocidos += prev.resumen.ids_desconocidos;
+        aceptados.push(a);
+      } catch (e) {
+        fallos.push(`${a.nombre}: ${e.message}`);
+      }
+    }
+
+    // Paso 3: confirmar y guardar
     setPasoActual(3);
-    await new Promise((r) => setTimeout(r, 400));
-
-    const ahora = new Date();
-    const selloTiempo = ahora.toLocaleString('es-EC', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-
-    // Estimación realista según tamaño de archivos seleccionados (hasta conectar POST /api/v1/cargas)
-    const registrosEstimados = lista.reduce(
-      (acc, item) => acc + Math.max(45, Math.round((item.file.size / 1024) * 5)),
-      0
-    );
+    let registrosProcesados = 0;
+    for (const a of aceptados) {
+      try {
+        const conf = await llamarImportacion('/api/v1/imports/confirm', a.file);
+        registrosProcesados += conf.procesados;
+      } catch (e) {
+        fallos.push(`${a.nombre}: ${e.message}`);
+      }
+    }
 
     const nuevoResultado = {
       id: Date.now(),
-      fechaHora: selloTiempo,
-      archivosCargados: lista.map((a) => a.nombre),
-      cantidadArchivos: lista.length,
-      registrosProcesados: registrosEstimados,
-      erroresEstructura: 0,
-      idsDesconocidos: 0,
-      estado: 'Procesado',
+      fechaHora: formatoFecha(),
+      archivosCargados: aceptados.map((a) => a.nombre),
+      cantidadArchivos: aceptados.length,
+      registrosProcesados,
+      erroresEstructura: fallos.length + erroresFilas,
+      idsDesconocidos,
+      estado: registrosProcesados > 0 ? 'Procesado' : 'Rechazado',
+      detalleError: fallos.length ? fallos.join(' | ') : undefined,
     };
 
     setProcesando(false);

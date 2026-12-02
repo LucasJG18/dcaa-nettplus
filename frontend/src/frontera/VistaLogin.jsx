@@ -68,22 +68,43 @@ export default function VistaLogin({ onLoginExitoso }) {
     setErrorMessage(null);
     setIsLoading(true);
 
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-
+      try {
       const normalizedEmail = email.trim().toLowerCase();
       const matchedUser = DEMO_USERS[normalizedEmail];
+      const USUARIO_BACKEND = {
+        'rrhh@nettplus.ec': 'rrhh',
+        'contabilidad@nettplus.ec': 'contabilidad',
+        'tcordova@nettplus.ec': 'do_talento',
+      };
 
-      if (matchedUser && password === 'Nettplus2026*') {
+      let resp = null;
+      let data = null;
+      try {
+        resp = await fetch('http://localhost:8000/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: USUARIO_BACKEND[normalizedEmail] || normalizedEmail,
+            password,
+          }),
+        });
+        data = await resp.json();
+      } catch {
+        setErrorMessage('No se pudo conectar con el servidor. Verifica que el backend esté activo.');
+        return;
+      }
+
+      if (resp.ok && matchedUser) {
         setFailedAttempts(0);
 
-        if (rememberMe) {
-          localStorage.setItem('dcaa_token', 'demo-jwt-token-dcaa');
-          localStorage.setItem('dcaa_rol', matchedUser.rol);
-          localStorage.setItem('dcaa_user', matchedUser.username);
-        }
+        // El token real se guarda siempre: la API lo necesita para cada llamada
+        localStorage.setItem('dcaa_token', data.access_token);
+        localStorage.setItem('dcaa_rol', data.rol);
+        localStorage.setItem('dcaa_user', matchedUser.username);
 
-        onLoginExitoso(matchedUser);
+        onLoginExitoso({ ...matchedUser, rol: data.rol });
+      } else if (resp.status === 423) {
+        setErrorMessage(data?.detail || 'Cuenta bloqueada temporalmente.');
       } else {
         const nextAttempts = failedAttempts + 1;
         setFailedAttempts(nextAttempts);
