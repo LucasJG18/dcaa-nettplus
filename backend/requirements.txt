@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+pandas
+openpyxl
+reportlab
+PyJWT
+argon2-cffi
+python-multipart

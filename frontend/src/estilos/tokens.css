@@ -1,0 +1,25 @@
+:root {
+  --color-primario: #0056b3;
+  --color-secundario: #00a859;
+  --color-fondo: #f4f7fa;
+  --color-superficie: #ffffff;
+  --color-texto: #1e293b;
+  --color-texto-suave: #64748b;
+  --color-alerta: #f59e0b;
+  --color-error: #dc2626;
+  --fuente-principal: 'Inter', system-ui, -apple-system, sans-serif;
+  --radio-borde: 8px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--fuente-principal);
+  background: var(--color-fondo);
+  color: var(--color-texto);
+  min-width: 1366px;
+}

@@ -1,0 +1,42 @@
+# backend/main.py
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from base_datos import Base, SessionLocal, engine
+from control.auth_ctrl import router as auth_router
+from entidad.tablas import Area, ConfiguracionReglas, Usuario
+from seguridad import generar_hash
+
+app = FastAPI(title="DCAA Nettplus API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.on_event("startup")
+def inicializar_sistema():
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        if db.query(Usuario).count() == 0:
+            db.add_all([
+                Usuario(username="rrhh", passwordHash=generar_hash("Nettplus2026*"), rol="RRHH"),
+                Usuario(username="contabilidad", passwordHash=generar_hash("Nettplus2026*"), rol="Contabilidad"),
+                Usuario(username="do_talento", passwordHash=generar_hash("Nettplus2026*"), rol="DO"),
+            ])
+        if db.query(Area).count() == 0:
+            db.add_all([Area(nombreArea="Operaciones"), Area(nombreArea="Soporte Técnico"), Area(nombreArea="Administración")])
+        if db.query(ConfiguracionReglas).count() == 0:
+            db.add(ConfiguracionReglas())
+        db.commit()
+    finally:
+        db.close()
+
+app.include_router(auth_router)
+
+@app.get("/api/health")
+def estado():
+    return {"sistema": "DCAA Nettplus", "estado": "Operativo"}
