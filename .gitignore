@@ -1,0 +1,16 @@
+# Python / Backend
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# React / Vite / Frontend
+node_modules/
+dist/
+.vite/
+
+# Archivos temporales y pruebas locales
+*.xlsx
+*.pdf
+.DS_Store
