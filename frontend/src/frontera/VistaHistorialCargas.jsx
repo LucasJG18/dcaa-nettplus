@@ -1,10 +1,23 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { peticionApi } from '../api';
 
 const FILAS_POR_PAGINA = 6;
 
 function extraerFechaYHora(item) {
   if (item.fecha && item.hora) {
     return { fechaTexto: item.fecha, horaTexto: item.hora, fechaISO: item.fechaISO || '' };
+  }
+
+  // Formato ISO del backend: "2026-12-15T15:07:59.095862"
+  if (typeof item.fecha === 'string' && /^\d{4}-\d{2}-\d{2}/.test(item.fecha)) {
+    const [fechaISO, resto] = item.fecha.split('T');
+    const [yyyy, mm, dd] = fechaISO.split('-');
+    const horaTexto = resto ? resto.slice(0, 5) : '—';
+    return {
+      fechaTexto: `${dd}/${mm}/${yyyy}`,
+      horaTexto,
+      fechaISO,
+    };
   }
 
   const raw = item.fechaHora || '';
@@ -37,23 +50,49 @@ function obtenerIniciales(nombre = 'RR') {
 }
 
 export default function VistaHistorialCargas({
-  cargas = [],
+  cargas: cargasProp = [],
   busquedaGlobal = '',
   onIrACargaReportes,
 }) {
+  const [cargasApi, setCargasApi] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState(null);
   const [fechaDesde, setFechaDesde] = useState('');
   const [fechaHasta, setFechaHasta] = useState('');
   const [estadoFiltro, setEstadoFiltro] = useState('Todos');
   const [paginaActual, setPaginaActual] = useState(1);
   const [cargaSeleccionada, setCargaSeleccionada] = useState(null);
 
+  useEffect(() => {
+    let activo = true;
+    setCargando(true);
+    setError(null);
+    peticionApi('/api/v1/cargas/historial')
+      .then((res) => {
+        if (activo) setCargasApi(Array.isArray(res) ? res : []);
+      })
+      .catch((err) => {
+        if (activo) setError(err.message || 'No se pudo cargar el historial de cargas.');
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+    return () => {
+      activo = false;
+    };
+  }, []);
+
+  const cargas = cargasApi.length > 0 ? cargasApi : cargasProp;
+
   const cargasNormalizadas = useMemo(() => {
     return cargas.map((item, idx) => {
       const { fechaTexto, horaTexto, fechaISO } = extraerFechaYHora(item);
       const errores = Number(item.erroresEstructura ?? item.errores ?? 0);
       const exitosa =
+        item.estado === 'Exitoso' ||
         item.estado === 'Exitosa' ||
         (item.estado === 'Procesado' && errores === 0);
+      const archivosLista = item.archivosCargados ?? (item.archivo ? [item.archivo] : []);
 
       return {
         id: item.id ?? idx + 1,
@@ -61,9 +100,9 @@ export default function VistaHistorialCargas({
         horaTexto,
         fechaISO,
         usuario: item.responsable || item.usuario || 'Asistente de RR. HH.',
-        rol: item.rol || 'RRHH',
-        archivosCount: item.cantidadArchivos ?? item.archivosCargados?.length ?? 0,
-        archivosLista: item.archivosCargados ?? [],
+        rol: item.tipo || item.rol || 'RRHH',
+        archivosCount: item.cantidadArchivos ?? archivosLista.length,
+        archivosLista,
         registros: Number(item.registrosProcesados ?? item.registros ?? 0),
         errores,
         idsDesconocidos: Number(item.idsDesconocidos ?? 0),
@@ -450,7 +489,22 @@ export default function VistaHistorialCargas({
 
       {/* TARJETA 2: TABLA DE HISTORIAL */}
       <section className="bento-card">
-        {cargasFiltradas.length > 0 ? (
+        {cargando ? (
+          <div className="hc-empty-box">
+            <p style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: '#233A84' }}>
+              Cargando historial de cargas...
+            </p>
+          </div>
+        ) : error ? (
+          <div className="hc-empty-box" style={{ background: '#FFF1F2' }}>
+            <p style={{ margin: '0 0 0.3rem 0', fontSize: '0.9rem', fontWeight: 700, color: '#9F1239' }}>
+              No se pudo consultar el historial
+            </p>
+            <p style={{ margin: 0, fontSize: '0.79rem', color: '#BE123C' }}>
+              {error}
+            </p>
+          </div>
+        ) : cargasFiltradas.length > 0 ? (
           <>
             <div className="hc-table-shell" style={{ overflowX: 'auto' }}>
               <table className="hc-table">

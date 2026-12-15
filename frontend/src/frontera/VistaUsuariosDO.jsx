@@ -1,10 +1,9 @@
-import { useState, useMemo } from 'react';
-
-const STORAGE_KEY_USERS = 'dcaa_usuarios_sistema';
+import { useState, useMemo, useEffect } from 'react';
+import { peticionApi } from '../api';
 
 function obtenerIniciales(nombre = 'US') {
   return nombre
-    .split(' ')
+    .split(/[\s._-]+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((p) => p[0])
@@ -12,49 +11,46 @@ function obtenerIniciales(nombre = 'US') {
     .toUpperCase();
 }
 
-export default function VistaUsuariosDO({ usuarioActivo }) {
-  const [usuarios, setUsuarios] = useState(() => {
-    try {
-      const guardado = localStorage.getItem(STORAGE_KEY_USERS);
-      if (guardado) return JSON.parse(guardado);
-    } catch {
-      // Ignorar error de lectura
-    }
-    if (usuarioActivo?.email) {
-      return [
-        {
-          id: 1,
-          nombre: usuarioActivo.nombre || 'DO',
-          email: usuarioActivo.email,
-          rol: usuarioActivo.rol || 'DO',
-          activo: true,
-          ultimoAcceso: 'Sesión actual',
-        },
-      ];
-    }
-    return [];
-  });
+export default function VistaUsuariosDO() {
+  const [usuarios, setUsuarios] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState(null);
 
   const [busqueda, setBusqueda] = useState('');
   const [rolFiltro, setRolFiltro] = useState('Todos');
   const [modalAbierto, setModalAbierto] = useState(false);
   const [usuarioEditando, setUsuarioEditando] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  const [errorModal, setErrorModal] = useState(null);
 
-  const [formNombre, setFormNombre] = useState('');
-  const [formEmail, setFormEmail] = useState('');
+  const [formUsername, setFormUsername] = useState('');
+  const [formPassword, setFormPassword] = useState('');
   const [formRol, setFormRol] = useState('RRHH');
 
-  const guardarLista = (nuevaLista) => {
-    setUsuarios(nuevaLista);
-    localStorage.setItem(STORAGE_KEY_USERS, JSON.stringify(nuevaLista));
+  const cargarUsuarios = async () => {
+    setCargando(true);
+    setError(null);
+    try {
+      const res = await peticionApi('/api/v1/do/usuarios');
+      setUsuarios(Array.isArray(res) ? res : []);
+    } catch (err) {
+      setError(err.message || 'No se pudo cargar la lista de usuarios.');
+      setUsuarios([]);
+    } finally {
+      setCargando(false);
+    }
   };
+
+  useEffect(() => {
+    cargarUsuarios();
+  }, []);
 
   const usuariosFiltrados = useMemo(() => {
     return usuarios.filter((u) => {
       if (rolFiltro !== 'Todos' && u.rol !== rolFiltro) return false;
       if (busqueda.trim() !== '') {
         const q = busqueda.toLowerCase();
-        if (!u.nombre.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) {
+        if (!String(u.username || '').toLowerCase().includes(q)) {
           return false;
         }
       }
@@ -64,50 +60,59 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
 
   const abrirModalNuevo = () => {
     setUsuarioEditando(null);
-    setFormNombre('');
-    setFormEmail('');
+    setFormUsername('');
+    setFormPassword('');
     setFormRol('RRHH');
+    setErrorModal(null);
     setModalAbierto(true);
   };
 
   const abrirModalEditar = (u) => {
     setUsuarioEditando(u);
-    setFormNombre(u.nombre);
-    setFormEmail(u.email);
+    setFormUsername(u.username);
+    setFormPassword('');
     setFormRol(u.rol);
+    setErrorModal(null);
     setModalAbierto(true);
   };
 
-  const guardarUsuario = (e) => {
+  const guardarUsuario = async (e) => {
     e.preventDefault();
-    if (!formNombre.trim() || !formEmail.trim()) return;
-
-    if (usuarioEditando) {
-      const actualizados = usuarios.map((u) =>
-        u.id === usuarioEditando.id
-          ? { ...u, nombre: formNombre.trim(), email: formEmail.trim().toLowerCase(), rol: formRol }
-          : u
-      );
-      guardarLista(actualizados);
-    } else {
-      const nuevo = {
-        id: Date.now(),
-        nombre: formNombre.trim(),
-        email: formEmail.trim().toLowerCase(),
-        rol: formRol,
-        activo: true,
-        ultimoAcceso: 'Recién creado',
-      };
-      guardarLista([nuevo, ...usuarios]);
+    if (!formUsername.trim()) return;
+    if (!usuarioEditando && !formPassword.trim()) {
+      setErrorModal('Ingresa una contraseña para el nuevo usuario.');
+      return;
     }
-    setModalAbierto(false);
-  };
 
-  const toggleEstadoUsuario = (id) => {
-    const actualizados = usuarios.map((u) =>
-      u.id === id ? { ...u, activo: !u.activo } : u
-    );
-    guardarLista(actualizados);
+    setGuardando(true);
+    setErrorModal(null);
+    try {
+      if (usuarioEditando) {
+        await peticionApi(`/api/v1/do/usuarios/${usuarioEditando.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            username: formUsername.trim(),
+            password: formPassword,
+            rol: formRol,
+          }),
+        });
+      } else {
+        await peticionApi('/api/v1/do/usuarios', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: formUsername.trim(),
+            password: formPassword,
+            rol: formRol,
+          }),
+        });
+      }
+      setModalAbierto(false);
+      await cargarUsuarios();
+    } catch (err) {
+      setErrorModal(err.message || 'No se pudo guardar el usuario.');
+    } finally {
+      setGuardando(false);
+    }
   };
 
   const badgeRol = (rol) => {
@@ -248,7 +253,7 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
           <div className="us-filter-left">
             <input
               type="text"
-              placeholder="Buscar por nombre o correo..."
+              placeholder="Buscar por usuario..."
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               className="us-search"
@@ -274,21 +279,43 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
 
       {/* TABLA DE USUARIOS DEL SISTEMA */}
       <section className="bento-card">
-        {usuariosFiltrados.length > 0 ? (
+        {error && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '1rem',
+              padding: '0.75rem 1rem',
+              borderRadius: 12,
+              background: '#FFF1F2',
+              border: '1px solid #FECDD3',
+              color: '#9F1239',
+              fontSize: '0.79rem',
+              fontWeight: 600,
+            }}
+          >
+            {error}
+          </div>
+        )}
+        {cargando ? (
+          <div style={{ background: '#F7F8FA', borderRadius: 16, padding: '2.25rem 1rem', textAlign: 'center', fontSize: '0.84rem', color: '#233A84', fontWeight: 700 }}>
+            Cargando usuarios...
+          </div>
+        ) : usuariosFiltrados.length > 0 ? (
           <div style={{ borderRadius: 16, border: '1px solid #EEF2F6', overflowX: 'auto' }}>
             <table className="us-table">
               <thead>
                 <tr>
-                  <th>Nombre</th>
+                  <th>Usuario</th>
                   <th>Rol</th>
                   <th>Estado</th>
-                  <th>Último acceso</th>
+                  <th>ID</th>
                   <th>Acciones</th>
                 </tr>
               </thead>
               <tbody>
                 {usuariosFiltrados.map((u) => {
                   const rb = badgeRol(u.rol);
+                  const activo = (u.estado || 'Activo') === 'Activo';
                   return (
                     <tr key={u.id}>
                       <td>
@@ -308,11 +335,11 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
                               flexShrink: 0,
                             }}
                           >
-                            {obtenerIniciales(u.nombre)}
+                            {obtenerIniciales(u.username)}
                           </span>
                           <div>
-                            <div style={{ fontWeight: 700, color: '#111827' }}>{u.nombre}</div>
-                            <div style={{ fontSize: '0.73rem', color: '#6B7280' }}>{u.email}</div>
+                            <div style={{ fontWeight: 700, color: '#111827' }}>{u.username}</div>
+                            <div style={{ fontSize: '0.73rem', color: '#6B7280' }}>Cuenta del sistema</div>
                           </div>
                         </div>
                       </td>
@@ -340,8 +367,8 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
                             borderRadius: 999,
                             fontSize: '0.72rem',
                             fontWeight: 700,
-                            background: u.activo ? '#DCFCE7' : '#F3F4F6',
-                            color: u.activo ? '#15803D' : '#6B7280',
+                            background: activo ? '#DCFCE7' : '#F3F4F6',
+                            color: activo ? '#15803D' : '#6B7280',
                           }}
                         >
                           <span
@@ -349,13 +376,13 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
                               width: 6,
                               height: 6,
                               borderRadius: '50%',
-                              background: u.activo ? '#16A34A' : '#9CA3AF',
+                              background: activo ? '#16A34A' : '#9CA3AF',
                             }}
                           />
-                          {u.activo ? 'Activo' : 'Inactivo'}
+                          {u.estado || 'Activo'}
                         </span>
                       </td>
-                      <td style={{ color: '#6B7280', fontSize: '0.79rem' }}>{u.ultimoAcceso}</td>
+                      <td style={{ color: '#6B7280', fontSize: '0.79rem' }}>#{u.id}</td>
                       <td>
                         <button
                           type="button"
@@ -363,14 +390,6 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
                           className="us-action-link"
                         >
                           Editar
-                        </button>
-                        <span style={{ margin: '0 0.4rem', color: '#9CA3AF' }}>·</span>
-                        <button
-                          type="button"
-                          onClick={() => toggleEstadoUsuario(u.id)}
-                          className="us-action-link"
-                        >
-                          {u.activo ? 'Desactivar' : 'Activar'}
                         </button>
                       </td>
                     </tr>
@@ -441,30 +460,37 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
             </h3>
 
             <form onSubmit={guardarUsuario} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              {errorModal && (
+                <div style={{ padding: '0.6rem 0.8rem', borderRadius: 10, background: '#FFF1F2', color: '#9F1239', fontSize: '0.77rem', fontWeight: 600 }}>
+                  {errorModal}
+                </div>
+              )}
+
               <div>
                 <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: 4 }}>
-                  Nombre completo
+                  Nombre de usuario (username)
                 </label>
                 <input
                   type="text"
                   required
-                  value={formNombre}
-                  onChange={(e) => setFormNombre(e.target.value)}
-                  placeholder="Ej. Ana Rivera"
-                  style={{ width: '100%', padding: '0.58rem 0.85rem', borderRadius: 11, border: '1px solid #D1D5DB', fontSize: '0.81rem' }}
+                  disabled={Boolean(usuarioEditando)}
+                  value={formUsername}
+                  onChange={(e) => setFormUsername(e.target.value)}
+                  placeholder="Ej. ana_rrhh"
+                  style={{ width: '100%', padding: '0.58rem 0.85rem', borderRadius: 11, border: '1px solid #D1D5DB', fontSize: '0.81rem', background: usuarioEditando ? '#F3F4F6' : '#FFFFFF' }}
                 />
               </div>
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: 4 }}>
-                  Correo institucional
+                  {usuarioEditando ? 'Nueva contraseña (opcional)' : 'Contraseña'}
                 </label>
                 <input
-                  type="email"
-                  required
-                  value={formEmail}
-                  onChange={(e) => setFormEmail(e.target.value)}
-                  placeholder="usuario@nettplus.ec"
+                  type="password"
+                  required={!usuarioEditando}
+                  value={formPassword}
+                  onChange={(e) => setFormPassword(e.target.value)}
+                  placeholder={usuarioEditando ? 'Dejar vacío para mantener la actual' : 'Ingresa una contraseña segura'}
                   style={{ width: '100%', padding: '0.58rem 0.85rem', borderRadius: 11, border: '1px solid #D1D5DB', fontSize: '0.81rem' }}
                 />
               </div>
@@ -502,18 +528,19 @@ export default function VistaUsuariosDO({ usuarioActivo }) {
                 </button>
                 <button
                   type="submit"
+                  disabled={guardando}
                   style={{
                     padding: '0.52rem 1.2rem',
                     borderRadius: 999,
                     border: 'none',
-                    background: '#233A84',
+                    background: guardando ? '#94A3B8' : '#233A84',
                     color: '#FFFFFF',
                     fontSize: '0.78rem',
                     fontWeight: 700,
-                    cursor: 'pointer',
+                    cursor: guardando ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  Guardar usuario
+                  {guardando ? 'Guardando...' : 'Guardar usuario'}
                 </button>
               </div>
             </form>

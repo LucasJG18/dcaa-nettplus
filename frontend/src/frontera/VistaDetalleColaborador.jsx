@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { peticionApi } from '../api';
 
 function obtenerIniciales(nombre = 'CO') {
   return nombre
@@ -11,40 +12,198 @@ function obtenerIniciales(nombre = 'CO') {
 }
 
 export default function VistaDetalleColaborador({
-  colaboradores = [],
+  colaboradores: colaboradoresProp = [],
   colaboradorInicial = null,
   busquedaGlobal = '',
   onVolverADashboard,
   onIrACargaReportes,
 }) {
+  const [listaEmpleados, setListaEmpleados] = useState(colaboradoresProp);
   const [seleccionadoId, setSeleccionadoId] = useState(
-    colaboradorInicial?.id ?? colaboradorInicial?.cedula ?? null
+    colaboradorInicial?.cedula ?? colaboradorInicial?.id ?? null
   );
+  const [fecha, setFecha] = useState('2026-11-05');
+  const [detalleApi, setDetalleApi] = useState(null);
+  const [marcacionesApi, setMarcacionesApi] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState(null);
   const [verTodoHistorial, setVerTodoHistorial] = useState(false);
+  const [explicacionAbierta, setExplicacionAbierta] = useState(false);
 
-  const colaboradorActual = useMemo(() => {
-    if (colaboradores.length === 0) return null;
+  useEffect(() => {
+    let activo = true;
+    peticionApi('/api/v1/employees')
+      .then((res) => {
+        if (!activo) return;
+        const normalizados = (Array.isArray(res) ? res : []).map((e) => ({
+          id: e.id,
+          cedula: String(e.cedula),
+          nombre: e.nombres,
+          estadoLaboral: e.estado,
+        }));
+        setListaEmpleados(normalizados);
+      })
+      .catch((err) => {
+        if (activo) setError(err.message || 'No se pudo cargar la lista de colaboradores.');
+      });
+    return () => {
+      activo = false;
+    };
+  }, []);
+
+  const empleadoSeleccionado = useMemo(() => {
+    if (listaEmpleados.length === 0) return null;
 
     if (busquedaGlobal.trim() !== '') {
       const q = busquedaGlobal.toLowerCase();
-      const coincidencia = colaboradores.find(
+      const coincidencia = listaEmpleados.find(
         (c) =>
           c.nombre?.toLowerCase().includes(q) ||
-          c.cedula?.toLowerCase().includes(q) ||
-          String(c.idBiotime || '').toLowerCase().includes(q)
+          String(c.cedula || '').toLowerCase().includes(q)
       );
       if (coincidencia) return coincidencia;
     }
 
     if (seleccionadoId) {
-      const encontrado = colaboradores.find(
-        (c) => (c.id ?? c.cedula) === seleccionadoId
+      const encontrado = listaEmpleados.find(
+        (c) => String(c.cedula) === String(seleccionadoId) || String(c.id) === String(seleccionadoId)
       );
       if (encontrado) return encontrado;
     }
 
-    return colaboradores[0];
-  }, [colaboradores, seleccionadoId, busquedaGlobal]);
+    return listaEmpleados[0];
+  }, [listaEmpleados, seleccionadoId, busquedaGlobal]);
+
+  useEffect(() => {
+    if (!empleadoSeleccionado?.cedula) {
+      setCargando(false);
+      return;
+    }
+    let activo = true;
+    setCargando(true);
+    setError(null);
+
+    Promise.all([
+      peticionApi(`/api/v1/dashboard/detalle/${encodeURIComponent(empleadoSeleccionado.cedula)}?fecha=${fecha}`),
+      peticionApi(`/api/v1/attendance?cedula=${encodeURIComponent(empleadoSeleccionado.cedula)}`).catch(() => []),
+    ])
+      .then(([det, att]) => {
+        if (!activo) return;
+        setDetalleApi(det);
+        setMarcacionesApi(Array.isArray(att) ? att : []);
+      })
+      .catch((err) => {
+        if (!activo) return;
+        setError(err.message || 'No se pudo cargar el detalle del colaborador.');
+        setDetalleApi(null);
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [empleadoSeleccionado, fecha]);
+
+  const colaboradorActual = useMemo(() => {
+    if (!empleadoSeleccionado) return null;
+    if (!detalleApi || detalleApi.error) {
+      return {
+        ...empleadoSeleccionado,
+        idBiotime: empleadoSeleccionado.cedula,
+        area: '—',
+        turno: 'Sin turno asignado',
+        atrasosCorte: 0,
+        minutosAtrasoTotal: 0,
+        horasExtrasAprobadas: 0,
+        ausenciasCorte: 0,
+        marcaciones: [],
+        novedades: [],
+      };
+    }
+
+    const ev = detalleApi.evaluacion;
+    const tr = detalleApi.turno;
+    const mc = detalleApi.marcacion;
+    const sols = Array.isArray(detalleApi.solicitudes) ? detalleApi.solicitudes : [];
+
+    const marcacionesHist =
+      marcacionesApi.length > 0
+        ? marcacionesApi.map((m) => ({
+            fecha: m.fecha,
+            entrada: m.entrada,
+            salida: m.salida,
+            forma: m.incompleta ? 'Incompleta' : 'Biométrico',
+            atrasoMin: m.fecha === detalleApi.fecha ? ev?.minutosAtraso ?? 0 : 0,
+          }))
+        : mc
+        ? [
+            {
+              fecha: detalleApi.fecha,
+              entrada: mc.entrada ? mc.entrada.slice(0, 5) : null,
+              salida: mc.salida ? mc.salida.slice(0, 5) : null,
+              forma: mc.incompleta ? 'Incompleta' : 'Biométrico',
+              atrasoMin: ev?.minutosAtraso ?? 0,
+            },
+          ]
+        : [];
+
+    const novedadesLista = sols.map((s) => ({
+      tipo: s.estado === 'Pendiente' ? 'warn' : 'ok',
+      titulo: `${s.tipo} · ${s.estado}`,
+      descripcion: `${s.horas} h registradas para ${detalleApi.fecha}`,
+    }));
+
+    if (mc?.incompleta || ev?.estado === 'Incompleta') {
+      novedadesLista.unshift({
+        tipo: 'error',
+        titulo: 'Marcación incompleta (sin par)',
+        descripcion: `Falta entrada o salida en la jornada del ${detalleApi.fecha}.`,
+      });
+    } else if (ev?.estado === 'SinTurno') {
+      novedadesLista.unshift({
+        tipo: 'warn',
+        titulo: 'Sin turno asignado',
+        descripcion: `No existe turno registrado para el ${detalleApi.fecha}.`,
+      });
+    }
+
+    return {
+      id: empleadoSeleccionado.id,
+      cedula: detalleApi.colaborador?.cedula || empleadoSeleccionado.cedula,
+      idBiotime: detalleApi.colaborador?.cedula || empleadoSeleccionado.cedula,
+      nombre: detalleApi.colaborador?.nombres || empleadoSeleccionado.nombre,
+      estadoLaboral: detalleApi.colaborador?.estado || empleadoSeleccionado.estadoLaboral,
+      area: '—',
+      turno: tr ? `${tr.codigo} (${tr.entrada?.slice(0, 5)} – ${tr.salida?.slice(0, 5)})` : 'Sin turno asignado',
+      atrasosCorte: (ev?.minutosAtraso ?? 0) > 0 ? 1 : 0,
+      minutosAtrasoTotal: ev?.minutosAtraso ?? 0,
+      horasExtrasAprobadas: ev?.horasExtras ?? 0,
+      ausenciasCorte: ev?.estado === 'Ausente' ? 1 : 0,
+      marcaciones: marcacionesHist,
+      novedades: novedadesLista,
+    };
+  }, [empleadoSeleccionado, detalleApi, marcacionesApi]);
+
+  if (cargando && !colaboradorActual) {
+    return (
+      <div style={{ background: '#FFFFFF', borderRadius: 22, padding: '2.5rem 1.5rem', textAlign: 'center', color: '#233A84', fontWeight: 700 }}>
+        <div style={{ width: 180, height: 14, background: '#E2E8F0', borderRadius: 6 }} />
+      </div>
+    );
+  }
+
+  if (error && !detalleApi) {
+    return (
+      <div style={{ background: '#FFF1F2', borderRadius: 22, padding: '2rem 1.5rem', textAlign: 'center', border: '1px solid #FECDD3' }}>
+        <h2 style={{ margin: '0 0 0.4rem 0', fontSize: '1.05rem', color: '#9F1239' }}>
+          No se pudo consultar el detalle
+        </h2>
+        <p style={{ margin: 0, fontSize: '0.82rem', color: '#BE123C' }}>{error}</p>
+      </div>
+    );
+  }
 
   if (!colaboradorActual) {
     return (
@@ -245,17 +404,15 @@ export default function VistaDetalleColaborador({
 
       {/* TARJETA DE PERFIL DEL COLABORADOR */}
       <section className="bento-card bento-card-brand">
-        {colaboradores.length > 1 && (
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.85rem' }}>
-            <select
-              aria-label="Cambiar colaborador"
-              value={colaboradorActual.id ?? colaboradorActual.cedula}
-              onChange={(e) => {
-                setSeleccionadoId(e.target.value);
-                setVerTodoHistorial(false);
-              }}
+        {(listaEmpleados.length > 0) && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
+            <input
+              type="date"
+              aria-label="Fecha de consulta"
+              value={fecha}
+              onChange={(e) => setFecha(e.target.value)}
               style={{
-                padding: '0.42rem 0.9rem',
+                padding: '0.4rem 0.85rem',
                 borderRadius: 999,
                 border: '1px solid #E5E7EB',
                 background: '#F9FAFB',
@@ -263,13 +420,32 @@ export default function VistaDetalleColaborador({
                 fontWeight: 600,
                 color: '#233A84',
               }}
-            >
-              {colaboradores.map((c) => (
-                <option key={c.id ?? c.cedula} value={c.id ?? c.cedula}>
-                  {c.nombre} ({c.cedula})
-                </option>
-              ))}
-            </select>
+            />
+            {listaEmpleados.length > 1 && (
+              <select
+                aria-label="Cambiar colaborador"
+                value={colaboradorActual.cedula}
+                onChange={(e) => {
+                  setSeleccionadoId(e.target.value);
+                  setVerTodoHistorial(false);
+                }}
+                style={{
+                  padding: '0.42rem 0.9rem',
+                  borderRadius: 999,
+                  border: '1px solid #E5E7EB',
+                  background: '#F9FAFB',
+                  fontSize: '0.77rem',
+                  fontWeight: 600,
+                  color: '#233A84',
+                }}
+              >
+                {listaEmpleados.map((c) => (
+                  <option key={c.cedula} value={c.cedula}>
+                    {c.nombre} ({c.cedula})
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         )}
 
@@ -415,7 +591,7 @@ export default function VistaDetalleColaborador({
                   {marcacionesVisibles.map((m, idx) => {
                     const badge = estiloForma(m.forma);
                     return (
-                      <tr key={idx}>
+                      <tr key={idx} onClick={() => setExplicacionAbierta(true)} style={{ cursor: 'pointer' }}>
                         <td style={{ fontWeight: 700 }}>{m.fecha}</td>
                         <td>{m.entrada || '—'}</td>
                         <td>{m.salida || '—'}</td>
@@ -517,8 +693,40 @@ export default function VistaDetalleColaborador({
               lineHeight: 1.45,
             }}
           >
-            ⚠ Las novedades no suman a horas extras hasta ser aprobadas.
+            Las novedades no suman a horas extras hasta ser aprobadas.
           </div>
+          {explicacionAbierta && (
+            <div
+              onClick={() => setExplicacionAbierta(false)}
+              style={{
+                position: 'fixed', inset: 0, background: 'rgba(15,23,42,.35)',
+                display: 'flex', justifyContent: 'flex-end', zIndex: 60,
+              }}
+            >
+              <aside
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  width: '100%', maxWidth: 420, height: '100%', background: '#FFFFFF',
+                  borderLeft: '1px solid #E2E8F0', padding: '1.5rem', overflowY: 'auto',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h3 style={{ margin: 0, color: '#243385', fontSize: '1rem' }}>¿Por qué este resultado?</h3>
+                  <button type="button" onClick={() => setExplicacionAbierta(false)} style={{ border: 0, background: 'none', cursor: 'pointer', color: '#64748B' }}>Cerrar</button>
+                </div>
+                <div style={{ marginTop: '1rem', display: 'grid', gap: '0.6rem', fontSize: '0.78rem', color: '#334155' }}>
+                  <div><strong>Turno vigente:</strong> {detalleApi?.turno ? `${detalleApi.turno.codigo} (${detalleApi.turno.entrada} – ${detalleApi.turno.salida})` : 'Sin turno asignado'}</div>
+                  <div><strong>Marcas agrupadas del día:</strong> {detalleApi?.marcacion ? `${detalleApi.marcacion.entrada || '—'} / ${detalleApi.marcacion.salida || '—'}` : 'Sin marcas'}</div>
+                  <div><strong>Tolerancia aplicada:</strong> {detalleApi?.evaluacion?.toleranciaAtrasoMin ?? 5} min</div>
+                  {detalleApi?.turno?.cruzaMedianoche && (
+                    <span style={{ justifySelf: 'start', background: '#DBEAFE', color: '#1D4ED8', padding: '0.25rem 0.55rem', borderRadius: 999, fontWeight: 700 }}>
+                      Salida post-medianoche asociada al día anterior
+                    </span>
+                  )}
+                </div>
+              </aside>
+            </div>
+          )}
 
           {marcaciones.length > 5 && (
             <button

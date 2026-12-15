@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react';
+import { peticionApi } from '../api';
 
 const SLOTS_REPORTE = [
   {
@@ -38,25 +39,15 @@ function formatearTamano(bytes) {
   const kb = Math.max(1, Math.round(bytes / 1024));
   return `${kb} KB`;
 }
-const API = 'http://localhost:8000';
-
 async function llamarImportacion(ruta, file) {
-  const token = localStorage.getItem('dcaa_token');
   const fd = new FormData();
   fd.append('archivo', file);
-  const resp = await fetch(`${API}${ruta}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: fd,
-  });
-  let data = null;
-  try { data = await resp.json(); } catch { data = null; }
-  if (!resp.ok) {
-    const det = data?.detail;
-    const msg = typeof det === 'string' ? det : 'No se pudo procesar el archivo.';
-    throw new Error(resp.status === 401 ? `${msg}. Vuelve a iniciar sesión.` : msg);
+  try {
+    return await peticionApi(ruta, { method: 'POST', body: fd });
+  } catch (err) {
+    const msg = err.message || 'No se pudo procesar el archivo.';
+    throw new Error(err.status === 401 ? `${msg}. Vuelve a iniciar sesión.` : msg);
   }
-  return data;
 }
 
 
@@ -162,8 +153,11 @@ export default function VistaCargaReportes({ onCargaCompletada, onIrADashboard }
     for (const a of lista) {
       try {
         const prev = await llamarImportacion('/api/v1/imports/preview', a.file);
-        erroresFilas += prev.resumen.errores;
-        idsDesconocidos += prev.resumen.ids_desconocidos;
+        const errsPrev = Array.isArray(prev?.errores)
+          ? prev.errores.length
+          : Number(prev?.resumen?.errores || 0);
+        erroresFilas += errsPrev;
+        idsDesconocidos += Number(prev?.resumen?.ids_desconocidos || 0);
         aceptados.push(a);
       } catch (e) {
         fallos.push(`${a.nombre}: ${e.message}`);
@@ -176,9 +170,20 @@ export default function VistaCargaReportes({ onCargaCompletada, onIrADashboard }
     for (const a of aceptados) {
       try {
         const conf = await llamarImportacion('/api/v1/imports/confirm', a.file);
-        registrosProcesados += conf.procesados;
+        registrosProcesados += Number(conf?.registrosProcesados ?? conf?.procesados ?? 0);
       } catch (e) {
         fallos.push(`${a.nombre}: ${e.message}`);
+      }
+    }
+
+    if (aceptados.length > 0 && idsDesconocidos === 0) {
+      try {
+        const empleados = await peticionApi('/api/v1/employees');
+        if (Array.isArray(empleados)) {
+          idsDesconocidos = empleados.filter((e) => e.estado === 'PendienteAlta').length;
+        }
+      } catch {
+        // Ignorar si no se pudo consultar pendientes
       }
     }
 
@@ -526,9 +531,8 @@ export default function VistaCargaReportes({ onCargaCompletada, onIrADashboard }
           <div className={`cr-step-line ${pasoActual >= 2 ? 'filled' : ''}`} />
 
           <div
-            className={`cr-step ${
-              pasoActual === 2 ? 'active' : pasoActual > 2 ? 'done' : ''
-            }`}
+            className={`cr-step ${pasoActual === 2 ? 'active' : pasoActual > 2 ? 'done' : ''
+              }`}
           >
             <span className="cr-step-circle">{pasoActual > 2 ? '✓' : '2'}</span>
             <span>Validar estructura</span>
@@ -537,13 +541,12 @@ export default function VistaCargaReportes({ onCargaCompletada, onIrADashboard }
           <div className={`cr-step-line ${resultado?.estado === 'Procesado' ? 'filled' : ''}`} />
 
           <div
-            className={`cr-step ${
-              resultado?.estado === 'Procesado'
-                ? 'done'
-                : pasoActual === 3
+            className={`cr-step ${resultado?.estado === 'Procesado'
+              ? 'done'
+              : pasoActual === 3
                 ? 'active'
                 : ''
-            }`}
+              }`}
           >
             <span className="cr-step-circle">
               {resultado?.estado === 'Procesado' ? '✓' : '3'}

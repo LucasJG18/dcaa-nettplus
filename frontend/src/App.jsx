@@ -13,9 +13,9 @@ import VistaConfiguracionDO from './frontera/VistaConfiguracionDO';
 
 const MENU_POR_ROL = {
   RRHH: [
+    { id: 'dashboard_diario', label: 'Dashboard diario', seccion: 'Recursos Humanos' },
     { id: 'carga_reportes', label: 'Carga de reportes', seccion: 'Recursos Humanos' },
     { id: 'historial_cargas', label: 'Historial de cargas', seccion: 'Recursos Humanos' },
-    { id: 'dashboard_diario', label: 'Dashboard diario', seccion: 'Recursos Humanos' },
     { id: 'detalle_colaborador', label: 'Detalle de colaborador', seccion: 'Recursos Humanos' },
   ],
   Contabilidad: [
@@ -27,10 +27,13 @@ const MENU_POR_ROL = {
     { id: 'altas_bajas', label: 'Altas y bajas', seccion: 'Desarrollo Organizacional', grupo: 'MENÚ' },
     { id: 'usuarios_do', label: 'Usuarios', seccion: 'Desarrollo Organizacional', grupo: 'MENÚ' },
     { id: 'configuracion_do', label: 'Configuración', seccion: 'Desarrollo Organizacional', grupo: 'MENÚ' },
-    { id: 'historial_cargas', label: 'Historial de cargas', seccion: 'Solo lectura · RR. HH.', grupo: 'SOLO LECTURA' },
-    { id: 'dashboard_diario', label: 'Dashboard diario', seccion: 'Solo lectura · RR. HH.', grupo: 'SOLO LECTURA' },
-    { id: 'detalle_colaborador', label: 'Detalle de colaborador', seccion: 'Solo lectura · RR. HH.', grupo: 'SOLO LECTURA' },
   ],
+};
+
+const VISTA_INICIAL_POR_ROL = {
+  RRHH: 'dashboard_diario',
+  Contabilidad: 'resumen_nomina',
+  DO: 'indicadores_do',
 };
 
 function IconoMenu({ id }) {
@@ -87,7 +90,6 @@ function IconoMenu({ id }) {
         </svg>
       );
     case 'configuracion_do':
-    case 'configuracion_formato':
       return (
         <svg width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
@@ -132,10 +134,25 @@ export default function App() {
   const [historialCargas, setHistorialCargas] = useState([]);
   const [modalColumnasNomina, setModalColumnasNomina] = useState(false);
 
+  const ahora = new Date();
+  const corteInicia =
+    ahora.getDate() <= 20
+      ? new Date(ahora.getFullYear(), ahora.getMonth() - 1, 21)
+      : new Date(ahora.getFullYear(), ahora.getMonth(), 21);
+  const corteFin =
+    ahora.getDate() <= 20
+      ? new Date(ahora.getFullYear(), ahora.getMonth(), 20)
+      : new Date(ahora.getFullYear(), ahora.getMonth() + 1, 20);
+  const diasRestantes = Math.max(
+    0,
+    Math.ceil((corteFin.setHours(23, 59, 59, 999) - ahora.getTime()) / 86400000)
+  );
+  const rangoCorte = `${String(corteInicia.getDate()).padStart(2, '0')}/${String(corteInicia.getMonth() + 1).padStart(2, '0')} – ${String(corteFin.getDate()).padStart(2, '0')}/${String(corteFin.getMonth() + 1).padStart(2, '0')}/${corteFin.getFullYear()}`;
+
   function manejarLoginExitoso(usuario) {
     setSesion(usuario);
     const opciones = MENU_POR_ROL[usuario.rol] || [];
-    setVistaActiva(opciones[0]?.id || null);
+    setVistaActiva(VISTA_INICIAL_POR_ROL[usuario.rol] || opciones[0]?.id || null);
   }
 
   function manejarCargaCompletada(nuevoLote) {
@@ -161,7 +178,7 @@ export default function App() {
   }
 
   const menuActual = MENU_POR_ROL[sesion.rol] || [];
-  const idVistaActual = vistaActiva || menuActual[0]?.id;
+  const idVistaActual = vistaActiva || VISTA_INICIAL_POR_ROL[sesion.rol] || menuActual[0]?.id;
   const itemActivo = menuActual.find((m) => m.id === idVistaActual) || menuActual[0];
 
   const iniciales = (sesion.nombre || sesion.username || 'NP')
@@ -178,7 +195,7 @@ export default function App() {
           margin: 0;
           padding: 0;
           min-height: 100vh;
-          background: #233A84;
+          background: #243385;
         }
         .bento-shell,
         .bento-shell * {
@@ -191,8 +208,8 @@ export default function App() {
           width: 100%;
           overflow-x: hidden;
           padding: 12px 12px 12px 0;
-          background: linear-gradient(164deg, #233A84 68%, #285A76 86%, #5CA146 97%, #9AC836 100%);
-          color: #111827;
+          background: #243385;
+          color: #0F172A;
           font-family: var(--font-sans, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
         }
         /* BARRA LATERAL INTEGRADA AL MARCO */
@@ -203,7 +220,7 @@ export default function App() {
           display: flex;
           flex-direction: column;
           justify-content: space-between;
-          background: transparent;
+          background: #243385;
           color: #FFFFFF;
         }
         /* LOGO CENTRADO DE EXTREMO A EXTREMO DENTRO DE LOS MÁRGENES */
@@ -266,9 +283,11 @@ export default function App() {
         }
         .bento-nav-item.active {
           background: #FFFFFF;
-          color: #233A84;
+          color: #243385;
+          border-left: 4px solid #73BE42;
+          border-radius: 6px;
           font-weight: 700;
-          box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+          box-shadow: none;
         }
         .bento-nav-item.active svg {
           color: #233A84;
@@ -277,12 +296,12 @@ export default function App() {
         .bento-content-wrap {
           flex: 1;
           min-width: 0;
-          background: #F4F5F6;
-          border-radius: 26px;
+          background: #F5F7FB;
+          border-radius: 18px;
           padding: 1.5rem 1.85rem 2rem 1.85rem;
           display: flex;
           flex-direction: column;
-          box-shadow: 0 10px 30px rgba(10, 18, 45, 0.24);
+          box-shadow: none;
         }
         .bento-header {
           display: flex;
@@ -295,7 +314,7 @@ export default function App() {
         .bento-page-title {
           font-size: 1.65rem;
           font-weight: 800;
-          color: #233A84;
+          color: #243385;
           margin: 0;
           letter-spacing: -0.025em;
         }
@@ -535,6 +554,40 @@ export default function App() {
 
       {/* LIENZO INTERNO REDONDEADO */}
       <div className="bento-content-wrap">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.65rem',
+            marginBottom: '0.8rem',
+            padding: '0.45rem 0.75rem',
+            border: '1px solid #E2E8F0',
+            borderRadius: 8,
+            background: '#FFFFFF',
+            color: '#0F172A',
+            fontSize: '0.74rem',
+            fontWeight: 600,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span
+            style={{
+              color: '#243385',
+              borderRight: '1px solid #E2E8F0',
+              paddingRight: '0.65rem',
+              fontWeight: 800,
+            }}
+          >
+            Corte 21-20
+          </span>
+          <span>{rangoCorte}</span>
+          <span style={{ color: diasRestantes <= 3 ? '#B91C1C' : '#64748B' }}>
+            Cierre en {diasRestantes} {diasRestantes === 1 ? 'día' : 'días'}
+          </span>
+          <span style={{ color: '#64748B' }}>
+            Última carga: {ultimaCarga || 'Sin carga registrada'}
+          </span>
+        </div>
         <header className="bento-header">
           <div>
             <div style={{ fontSize: '0.74rem', fontWeight: 600, color: '#6B7280', marginBottom: '0.15rem' }}>

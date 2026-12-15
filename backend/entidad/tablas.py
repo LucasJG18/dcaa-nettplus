@@ -32,6 +32,7 @@ class Colaborador(Base):
     __tablename__ = "colaboradores"
     idColaborador = Column(Integer, primary_key=True, index=True)
     idArea = Column(Integer, ForeignKey("areas.idArea"), nullable=True)
+    idZBioTime = Column(String(50), nullable=True, index=True)
     cedula = Column(String(20), unique=True, nullable=False, index=True)
     nombresCompletos = Column(String(150), nullable=False)
     estadoRegistro = Column(String(20), default="Activo", nullable=False)  # Activo | PendienteAlta | Inactivo

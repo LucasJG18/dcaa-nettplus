@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { peticionApi } from '../api';
 
 const METRICAS_CONFIG = [
   {
@@ -56,12 +57,21 @@ const METRICAS_CONFIG = [
 ];
 
 const AREAS_NETTPLUS = [
-  'Todas las áreas',
-  'Operaciones',
-  'Soporte',
-  'Instalaciones',
-  'Ventas',
-  'Administración',
+  { id: '', label: 'Todas las áreas' },
+  { id: '1', label: 'Operaciones' },
+  { id: '2', label: 'Soporte Técnico' },
+  { id: '3', label: 'Administración' },
+];
+
+const ESTADOS_ASISTENCIA = [
+  'Todos',
+  'Presente',
+  'Atraso',
+  'Ausente',
+  'Permiso',
+  'Vacaciones',
+  'Incompleta',
+  'SinTurno',
 ];
 
 function IconoMetrica({ id }) {
@@ -105,10 +115,20 @@ function getBadgeClaseStyle(clase = '') {
   if (norm.includes('grave') || norm.includes('ausent')) {
     return { background: '#FEE2E2', color: '#B91C1C' };
   }
-  if (norm.includes('moderado') || norm.includes('pendiente') || norm.includes('incomplet')) {
+  if (norm.includes('moderado') || norm.includes('pendiente') || norm.includes('incomplet') || norm.includes('sinturno') || norm.includes('atraso')) {
     return { background: '#FEF3C7', color: '#B45309' };
   }
   return { background: '#DCFCE7', color: '#15803D' };
+}
+
+function clasificarFila(f) {
+  const est = f.estado || '';
+  if (est === 'Atraso') return 'atrasos';
+  if (est === 'Ausente') return 'ausencias';
+  if (est === 'Incompleta' || est === 'SinTurno') return 'incompletas';
+  if (est === 'Permiso' || est === 'Vacaciones') return 'justificados';
+  if (Number(f.horasExtras || 0) > 0) return 'horas_extras';
+  return 'presentes';
 }
 
 export default function VistaDashboardDiario({
@@ -116,45 +136,229 @@ export default function VistaDashboardDiario({
   busquedaGlobal = '',
   onIrACargaReportes,
 }) {
-  const hoyISO = new Date().toISOString().split('T')[0];
-
-  const [fecha, setFecha] = useState(hoyISO);
-  const [area, setArea] = useState('Todas las áreas');
-  const [estadoFiltro, setEstadoFiltro] = useState('Aprobado');
-  const [tabActiva, setTabActiva] = useState('atrasos');
+  const [fecha, setFecha] = useState('2026-11-05');
+  const [area, setArea] = useState('');
+  const [estadoFiltro, setEstadoFiltro] = useState('Todos');
+  const [tabActiva, setTabActiva] = useState('todos');
   const [colaboradorSeleccionado, setColaboradorSeleccionado] = useState(null);
+  const [detalleModal, setDetalleModal] = useState(null);
+  const [cargandoDetalle, setCargandoDetalle] = useState(false);
 
-  const resumen = datos?.resumen ?? {
-    atrasos: 0,
-    atrasosMinutos: 0,
-    ausencias: 0,
-    incompletas: 0,
-    horasExtras: 0,
-    horasExtrasTotalHoras: 0,
-    justificados: 0,
-    presentes: 0,
-    totalPlantilla: 0,
-    metaMensual: 95,
-  };
+  const [apiDiario, setApiDiario] = useState(null);
+  const [alertas, setAlertas] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState(null);
+  const [busquedaLocal, setBusquedaLocal] = useState('');
+  const [filasPorPagina, setFilasPorPagina] = useState(15);
+  const [paginaActual, setPaginaActual] = useState(1);
+  const [ordenCol, setOrdenCol] = useState('default');
+  const [ordenDir, setOrdenDir] = useState('asc');
 
-  const registros = datos?.registros ?? [];
-  const solicitudesPendientes = datos?.solicitudesPendientes ?? [];
+  useEffect(() => {
+    let activo = true;
+    setCargando(true);
+    setError(null);
+
+    const params = new URLSearchParams();
+    if (fecha) params.set('fecha', fecha);
+    if (area) params.set('idArea', area);
+    if (estadoFiltro && estadoFiltro !== 'Todos') params.set('estado', estadoFiltro);
+
+    Promise.all([
+      peticionApi(`/api/v1/dashboard/diario?${params.toString()}`),
+      peticionApi('/api/v1/alerts').catch(() => []),
+    ])
+      .then(([diarioRes, alertsRes]) => {
+        if (!activo) return;
+        setApiDiario(diarioRes);
+        setAlertas(Array.isArray(alertsRes) ? alertsRes : []);
+      })
+      .catch((err) => {
+        if (!activo) return;
+        setError(err.message || 'Error al cargar el dashboard diario.');
+        setApiDiario(null);
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [fecha, area, estadoFiltro]);
+
+  useEffect(() => {
+    if (!colaboradorSeleccionado?.cedula) {
+      setDetalleModal(null);
+      return;
+    }
+    let activo = true;
+    setCargandoDetalle(true);
+    peticionApi(`/api/v1/dashboard/detalle/${encodeURIComponent(colaboradorSeleccionado.cedula)}?fecha=${fecha}`)
+      .then((res) => {
+        if (activo) setDetalleModal(res);
+      })
+      .catch(() => {
+        if (activo) setDetalleModal(null);
+      })
+      .finally(() => {
+        if (activo) setCargandoDetalle(false);
+      });
+    return () => {
+      activo = false;
+    };
+  }, [colaboradorSeleccionado, fecha]);
+
+  useEffect(() => {
+    setPaginaActual(1);
+  }, [tabActiva, busquedaGlobal, fecha, area, estadoFiltro]);
+
+  const filasApi = apiDiario?.filas ?? [];
+  const kpisApi = apiDiario?.kpis ?? {};
+
+  const resumen = useMemo(() => {
+    if (datos?.resumen) return datos.resumen;
+    const totalMinAtraso = filasApi.reduce((acc, f) => acc + Number(f.minutosAtraso || 0), 0);
+    const countHorasExtras = filasApi.filter((f) => Number(f.horasExtras || 0) > 0).length;
+    return {
+      atrasos: kpisApi.atrasos ?? 0,
+      atrasosMinutos: totalMinAtraso,
+      ausencias: kpisApi.ausentes ?? 0,
+      incompletas: (kpisApi.incompletas ?? 0) + (kpisApi.sinTurno ?? 0),
+      horasExtras: countHorasExtras,
+      horasExtrasTotalHoras: kpisApi.horasExtras ?? 0,
+      justificados: (kpisApi.permisos ?? 0) + (kpisApi.vacaciones ?? 0),
+      presentes: kpisApi.presentes ?? 0,
+      totalPlantilla: filasApi.length,
+      metaMensual: 95,
+    };
+  }, [datos, filasApi, kpisApi]);
+
+  const registros = useMemo(() => {
+    if (datos?.registros) return datos.registros;
+    return filasApi.map((f) => ({
+      id: f.cedula,
+      cedula: f.cedula,
+      nombre: f.nombres,
+      area: `Cédula / ID: ${f.cedula}`,
+      turno: f.estado === 'SinTurno' ? 'Sin turno' : 'Asignado',
+      marcacion: f.estado,
+      detalle:
+        Number(f.minutosAtraso || 0) > 0
+          ? `${f.minutosAtraso} min atraso`
+          : Number(f.horasExtras || 0) > 0
+          ? `${f.horasExtras} h extras`
+          : 'Jornada regular',
+      clase: f.estado,
+      categoria: clasificarFila(f),
+      horasExtras: Number(f.horasExtras || 0),
+      estado: f.estado,
+    }));
+  }, [datos, filasApi]);
+
+  const solicitudesPendientes = useMemo(() => {
+    if (datos?.solicitudesPendientes) return datos.solicitudesPendientes;
+    return alertas.slice(0, 8).map((a, idx) => ({
+      id: `${a.tipo}-${a.cedula}-${idx}`,
+      nombre: `ID ${a.cedula} · ${a.tipo}`,
+      detalle: a.fecha ? `${a.fecha} · ${a.detalle}` : a.detalle,
+    }));
+  }, [datos, alertas]);
 
   const registrosFiltrados = useMemo(() => {
     return registros.filter((item) => {
-      if (item.categoria !== tabActiva) return false;
-      if (area !== 'Todas las áreas' && item.area !== area) return false;
-      if (estadoFiltro !== 'Todos' && item.estado !== estadoFiltro) return false;
+      if (tabActiva !== 'todos') {
+        if (tabActiva === 'horas_extras') {
+          if (Number(item.horasExtras || 0) <= 0) return false;
+        } else if (item.categoria !== tabActiva) {
+          return false;
+        }
+      }
 
       if (busquedaGlobal.trim() !== '') {
         const q = busquedaGlobal.toLowerCase();
         const coincideNombre = item.nombre?.toLowerCase().includes(q);
-        const coincideCedula = item.cedula?.toLowerCase().includes(q);
+        const coincideCedula = String(item.cedula || '').toLowerCase().includes(q);
+        if (!coincideNombre && !coincideCedula) return false;
+      }
+      if (busquedaLocal.trim() !== '') {
+        const q = busquedaLocal.toLowerCase();
+        const coincideNombre = item.nombre?.toLowerCase().includes(q);
+        const coincideCedula = String(item.cedula || '').toLowerCase().includes(q);
         if (!coincideNombre && !coincideCedula) return false;
       }
       return true;
     });
-  }, [registros, tabActiva, area, estadoFiltro, busquedaGlobal]);
+  }, [registros, tabActiva, busquedaGlobal, busquedaLocal]);
+
+  const prioridadIncidencia = {
+    Incompleta: 0,
+    Ausente: 1,
+    Atraso: 2,
+    SinTurno: 3,
+    Permiso: 4,
+    Vacaciones: 5,
+    Presente: 6,
+  };
+
+  const registrosOrdenados = useMemo(() => {
+    const copia = [...registrosFiltrados];
+    if (ordenCol !== 'default') {
+      copia.sort((a, b) => {
+        const va = a[ordenCol];
+        const vb = b[ordenCol];
+        const cmp = String(va || '').localeCompare(String(vb || ''), 'es', { numeric: true });
+        return ordenDir === 'asc' ? cmp : -cmp;
+      });
+      return copia;
+    }
+    copia.sort((a, b) => {
+      const pa = prioridadIncidencia[a.clase] ?? 7;
+      const pb = prioridadIncidencia[b.clase] ?? 7;
+      if (pa !== pb) return pa - pb;
+      return String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
+    return copia;
+  }, [registrosFiltrados, ordenCol, ordenDir]);
+
+  const totalFilas = registrosOrdenados.length;
+  const totalPaginas = Math.max(1, Math.ceil(totalFilas / filasPorPagina));
+  const paginaSegura = Math.min(paginaActual, totalPaginas);
+  const inicioIdx = (paginaSegura - 1) * filasPorPagina;
+  const finIdx = Math.min(inicioIdx + filasPorPagina, totalFilas);
+  const filasPaginadas = registrosOrdenados.slice(inicioIdx, finIdx);
+
+  const manejarOrden = (colId) => {
+    if (ordenCol === colId) {
+      setOrdenDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setOrdenCol(colId);
+      setOrdenDir('asc');
+    }
+    setPaginaActual(1);
+  };
+
+  const exportarResumenCSV = () => {
+    if (registrosFiltrados.length === 0) return;
+    const headers = ['Cedula', 'Colaborador', 'Estado', 'Detalle'];
+    const rows = registrosFiltrados.map((r) => [
+      `"${r.cedula}"`,
+      `"${r.nombre}"`,
+      `"${r.clase}"`,
+      `"${r.detalle}"`,
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `resumen_diario_${fecha}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const porcentajeAsistencia =
     resumen.totalPlantilla > 0
@@ -322,6 +526,7 @@ export default function VistaDashboardDiario({
           border-collapse: collapse;
           text-align: left;
           font-size: 0.82rem;
+          font-variant-numeric: tabular-nums;
         }
         .bento-table th {
           padding: 0.6rem 0.75rem;
@@ -343,6 +548,57 @@ export default function VistaDashboardDiario({
         }
         .bento-table tbody tr:hover {
           background: #F8FAFC;
+        }
+        .bento-table-toolbar {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem;
+          margin-bottom: 0.85rem;
+        }
+        .bento-table-search {
+          min-width: 220px;
+          padding: 0.48rem 0.95rem;
+          border-radius: 999px;
+          border: 1px solid #E2E8F0;
+          background: #F9FAFB;
+          font-size: 0.79rem;
+          color: #0F172A;
+          outline: none;
+        }
+        .bento-table-search:focus {
+          background: #FFFFFF;
+          border-color: #243385;
+        }
+        .bento-page-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem;
+          margin-top: 0.85rem;
+          font-size: 0.78rem;
+          color: #64748B;
+        }
+        .bento-page-btns {
+          display: inline-flex;
+          gap: 0.35rem;
+        }
+        .bento-page-btn {
+          min-width: 32px;
+          height: 32px;
+          padding: 0 0.65rem;
+          border: 1px solid #E2E8F0;
+          border-radius: 8px;
+          background: #FFFFFF;
+          color: #243385;
+          font-size: 0.75rem;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .bento-page-btn:disabled {
+          cursor: not-allowed;
+          color: #94A3B8;
         }
         .bento-soft-empty {
           background: #F7F8FA;
@@ -424,8 +680,8 @@ export default function VistaDashboardDiario({
                 className="bento-chip-select"
               >
                 {AREAS_NETTPLUS.map((a) => (
-                  <option key={a} value={a}>
-                    {a}
+                  <option key={a.id || 'todas'} value={a.id}>
+                    {a.label}
                   </option>
                 ))}
               </select>
@@ -435,9 +691,11 @@ export default function VistaDashboardDiario({
                 onChange={(e) => setEstadoFiltro(e.target.value)}
                 className="bento-chip-select"
               >
-                <option value="Aprobado">Aprobados</option>
-                <option value="Pendiente">Pendientes</option>
-                <option value="Todos">Todos</option>
+                {ESTADOS_ASISTENCIA.map((est) => (
+                  <option key={est} value={est}>
+                    {est === 'Todos' ? 'Todos los estados' : est}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -454,7 +712,7 @@ export default function VistaDashboardDiario({
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => setTabActiva(m.id)}
+                  onClick={() => setTabActiva((prev) => (prev === m.id ? 'todos' : m.id))}
                   className={`bento-metric-tile ${selected ? 'selected' : ''}`}
                 >
                   <div className="bento-metric-top">
@@ -486,28 +744,93 @@ export default function VistaDashboardDiario({
           <div className="bento-card-head">
             <div>
               <h2 className="bento-card-title">
-                Detalle · {METRICAS_CONFIG.find((m) => m.id === tabActiva)?.label}
+                Detalle · {tabActiva === 'todos' ? 'Todos los colaboradores' : METRICAS_CONFIG.find((m) => m.id === tabActiva)?.label}
               </h2>
               <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.78rem', color: '#9CA3AF' }}>
-                Selecciona una métrica superior para filtrar la categoría.
+                {tabActiva === 'todos'
+                  ? 'Mostrando la plantilla evaluada del día. Haz clic en una métrica superior para filtrar.'
+                  : 'Mostrando categoría seleccionada. Haz clic de nuevo en la métrica para ver todos.'}
               </p>
             </div>
+            {tabActiva !== 'todos' && (
+              <button
+                type="button"
+                onClick={() => setTabActiva('todos')}
+                className="bento-chip-select"
+              >
+                Ver todos
+              </button>
+            )}
           </div>
 
-          {registrosFiltrados.length > 0 ? (
+          {cargando ? (
+            <div className="bento-soft-empty">
+              <p style={{ margin: 0, fontSize: '0.86rem', fontWeight: 700, color: '#233A84' }}>
+                <div className="skeleton-line" style={{ width: '60%', height: 14, background: '#E2E8F0', borderRadius: 6 }} />
+              </p>
+            </div>
+          ) : error ? (
+            <div className="bento-soft-empty" style={{ background: '#FFF1F2' }}>
+              <p style={{ margin: '0 0 0.25rem 0', fontSize: '0.88rem', fontWeight: 700, color: '#9F1239' }}>
+                No se pudo cargar el dashboard diario
+              </p>
+              <p style={{ margin: 0, fontSize: '0.78rem', color: '#BE123C' }}>
+                {error}
+              </p>
+            </div>
+          ) : registrosFiltrados.length > 0 ? (
+            <>
+            <div className="bento-table-toolbar">
+              <input
+                type="text"
+                value={busquedaLocal}
+                onChange={(e) => {
+                  setBusquedaLocal(e.target.value);
+                  setPaginaActual(1);
+                }}
+                placeholder="Buscar por nombre o cédula..."
+                className="bento-table-search"
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                <label htmlFor="dashboard-page-size" style={{ fontSize: '0.76rem', fontWeight: 600, color: '#64748B' }}>
+                  Filas por página
+                </label>
+                <select
+                  id="dashboard-page-size"
+                  value={filasPorPagina}
+                  onChange={(e) => {
+                    setFilasPorPagina(Number(e.target.value));
+                    setPaginaActual(1);
+                  }}
+                  className="bento-chip-select"
+                >
+                  {[10, 15, 25, 50].map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
             <div style={{ width: '100%', overflowX: 'auto' }}>
               <table className="bento-table">
                 <thead>
                   <tr>
-                    <th>Colaborador</th>
-                    <th>Turno</th>
-                    <th>Marcación</th>
+                    <th onClick={() => manejarOrden('nombre')} style={{ cursor: 'pointer' }}>
+                      COLABORADOR {ordenCol === 'nombre' ? (ordenDir === 'asc' ? '↑' : '↓') : ''}
+                    </th>
+                    <th onClick={() => manejarOrden('turno')} style={{ cursor: 'pointer' }}>
+                      TURNO {ordenCol === 'turno' ? (ordenDir === 'asc' ? '↑' : '↓') : ''}
+                    </th>
+                    <th onClick={() => manejarOrden('marcacion')} style={{ cursor: 'pointer' }}>
+                      MARCACIÓN {ordenCol === 'marcacion' ? (ordenDir === 'asc' ? '↑' : '↓') : ''}
+                    </th>
                     <th>Detalle</th>
-                    <th>Clase</th>
+                    <th onClick={() => manejarOrden('clase')} style={{ cursor: 'pointer', textAlign: 'right' }}>
+                      CLASE {ordenCol === 'clase' ? (ordenDir === 'asc' ? '↑' : '↓') : ''}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {registrosFiltrados.map((row) => {
+                  {filasPaginadas.map((row) => {
                     const iniciales = (row.nombre || 'NP')
                       .split(' ')
                       .slice(0, 2)
@@ -566,6 +889,30 @@ export default function VistaDashboardDiario({
                 </tbody>
               </table>
             </div>
+            <div className="bento-page-bar">
+              <span>
+                Mostrando <strong>{totalFilas === 0 ? 0 : inicioIdx + 1}–{finIdx}</strong> de <strong>{totalFilas}</strong>
+              </span>
+              <div className="bento-page-btns">
+                <button
+                  type="button"
+                  className="bento-page-btn"
+                  disabled={paginaSegura <= 1}
+                  onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
+                >
+                  Anterior
+                </button>
+                <button
+                  type="button"
+                  className="bento-page-btn"
+                  disabled={paginaSegura >= totalPaginas}
+                  onClick={() => setPaginaActual((p) => Math.min(totalPaginas, p + 1))}
+                >
+                  Siguiente
+                </button>
+              </div>
+            </div>
+            </>
           ) : (
             <div className="bento-soft-empty">
               <p style={{ margin: '0 0 0.35rem 0', fontSize: '0.9rem', fontWeight: 700, color: '#233A84' }}>
@@ -643,10 +990,10 @@ export default function VistaDashboardDiario({
           </div>
         </section>
 
-        {/* TARJETA 4: SOLICITUDES PENDIENTES */}
+        {/* TARJETA 4: ALERTAS Y SOLICITUDES PENDIENTES */}
         <section className="bento-card">
           <div className="bento-card-head" style={{ marginBottom: '0.55rem' }}>
-            <h2 className="bento-card-title">Solicitudes pendientes</h2>
+            <h2 className="bento-card-title">Alertas y solicitudes pendientes</h2>
             <span
               style={{
                 padding: '0.2rem 0.62rem',
@@ -739,6 +1086,7 @@ export default function VistaDashboardDiario({
           <button
             type="button"
             disabled={!hayDatos}
+            onClick={exportarResumenCSV}
             className="bento-full-pill-btn"
           >
             Exportar resumen diario
@@ -755,9 +1103,8 @@ export default function VistaDashboardDiario({
             inset: 0,
             background: 'rgba(17, 24, 39, 0.4)',
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
+            alignItems: 'stretch',
+            justifyContent: 'flex-end',
             zIndex: 50,
           }}
         >
@@ -767,14 +1114,15 @@ export default function VistaDashboardDiario({
               width: '100%',
               maxWidth: 420,
               background: '#FFFFFF',
-              borderRadius: 20,
+              borderLeft: '1px solid #E2E8F0',
+              borderRadius: '14px 0 0 14px',
               padding: '1.5rem',
-              boxShadow: '0 20px 35px rgba(15, 23, 42, 0.15)',
+              boxShadow: 'none',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
               <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#233A84' }}>
-                Detalle de asistencia
+                ¿Por qué este resultado?
               </h3>
               <button
                 type="button"
@@ -787,9 +1135,21 @@ export default function VistaDashboardDiario({
             <p style={{ margin: '0 0 0.3rem 0', fontSize: '0.9rem', fontWeight: 600 }}>
               {colaboradorSeleccionado.nombre}
             </p>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: '#6B7280' }}>
-              Área: {colaboradorSeleccionado.area} · Turno: {colaboradorSeleccionado.turno}
+            <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.8rem', color: '#6B7280' }}>
+              Cédula / ID: {colaboradorSeleccionado.cedula} · Estado: {colaboradorSeleccionado.clase}
             </p>
+            {cargandoDetalle ? (
+              <p style={{ margin: 0, fontSize: '0.78rem', color: '#6B7280' }}>Cargando detalle...</p>
+            ) : detalleModal ? (
+              <div style={{ fontSize: '0.78rem', color: '#374151', display: 'flex', flexDirection: 'column', gap: '0.35rem', background: '#F8FAFC', padding: '0.85rem', borderRadius: 12 }}>
+                <div><strong>Turno:</strong> {detalleModal.turno ? `${detalleModal.turno.codigo} (${detalleModal.turno.entrada} – ${detalleModal.turno.salida})` : 'Sin turno asignado'}</div>
+                <div><strong>Marcas agrupadas del día:</strong> {detalleModal.marcacion ? `${detalleModal.marcacion.entrada || '—'} / ${detalleModal.marcacion.salida || '—'}` : 'Sin marcas'}</div>
+                <div><strong>Tolerancia aplicada:</strong> {detalleModal.evaluacion?.toleranciaAtrasoMin ?? 5} min</div>
+                {detalleModal.turno?.cruzaMedianoche && <span style={{ alignSelf: 'flex-start', marginTop: 4, background: '#DBEAFE', color: '#1D4ED8', padding: '0.25rem 0.55rem', borderRadius: 999, fontWeight: 700 }}>Salida post-medianoche asociada al día anterior</span>}
+                <div><strong>Atraso:</strong> {detalleModal.evaluacion?.minutosAtraso ?? 0} min · <strong>HE aprobadas:</strong> {detalleModal.evaluacion?.horasExtras ?? 0} h</div>
+                <div><strong>Solicitudes:</strong> {detalleModal.solicitudes?.length || 0}</div>
+              </div>
+            ) : null}
           </div>
         </div>
       )}

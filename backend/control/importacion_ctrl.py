@@ -1,155 +1,212 @@
 # backend/control/importacion_ctrl.py
+from datetime import timedelta
+from typing import Optional
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from base_datos import obtener_db
-from entidad.tablas import CargaArchivo, Colaborador, Marcacion, SolicitudNovedad
+from entidad.tablas import (
+    Area, CargaArchivo, Colaborador, Marcacion, SolicitudNovedad,
+)
 from seguridad import exigir_rol
-from servicios.importador_excel import analizar, armar_jornadas, armar_solicitudes
+from servicios.importador_excel import analizar, armar_jornadas, normalizar_area
+from servicios.motor_evaluacion import evaluar_rango
 
-router = APIRouter(prefix="/api/v1/imports", tags=["Importaciones"])
-MAX_BYTES = 5 * 1024 * 1024
-
-
-async def _leer(archivo: UploadFile):
-    nombre = archivo.filename or ""
-    if not nombre.lower().endswith(".xlsx"):
-        raise HTTPException(400, "Solo se aceptan archivos .xlsx")
-    contenido = await archivo.read()
-    if not contenido:
-        raise HTTPException(400, "El archivo está vacío")
-    if len(contenido) > MAX_BYTES:
-        raise HTTPException(413, "El archivo supera 5 MB")
-    return nombre, contenido
+router = APIRouter(prefix="/api/v1/imports", tags=["Importación"])
 
 
-def _evaluar(contenido: bytes, db: Session):
-    try:
-        res = analizar(contenido)
-    except ValueError as e:
-        raise HTTPException(422, str(e))
+def _get_or_create_area(db: Session, nombre: Optional[str]):
+    nombre = normalizar_area(nombre)
+    a = db.query(Area).filter(Area.nombreArea == nombre).first()
+    if not a:
+        a = Area(nombreArea=nombre)
+        db.add(a)
+        db.flush()
+    return a
 
-    tipo, errores = res["tipo"], list(res["errores"])
-    if tipo == "Marcaciones":
-        items = armar_jornadas(res["registros"])
+
+def _get_or_create_colab(db: Session, cedula: str, nombre: str = "", area_nombre: str = ""):
+    col = db.query(Colaborador).filter(Colaborador.idZBioTime == cedula).first()
+    if col is None:
+        col = db.query(Colaborador).filter(Colaborador.cedula == cedula).first()
+    if col:
+        if not col.idZBioTime:
+            col.idZBioTime = cedula
+        return col
+    area = _get_or_create_area(db, area_nombre)
+    col = Colaborador(
+        cedula=cedula,
+        idZBioTime=cedula,
+        nombresCompletos=nombre or f"Colaborador {cedula}",
+        idArea=area.idArea if area else None,
+        estadoRegistro="PendienteAlta",
+    )
+    db.add(col)
+    db.flush()
+    return col
+
+
+def _upsert_marcacion(db: Session, col: Colaborador, j: dict):
+    m = (
+        db.query(Marcacion)
+        .filter(
+            Marcacion.idColaborador == col.idColaborador,
+            Marcacion.fechaJornada == j["fecha"],
+        )
+        .first()
+    )
+    h_ent = j["entrada"].time() if j["entrada"] else None
+    h_sal = j["salida"].time() if j["salida"] else None
+    if m is None:
+        db.add(Marcacion(
+            idColaborador=col.idColaborador,
+            fechaJornada=j["fecha"],
+            horaEntradaReal=h_ent,
+            horaSalidaReal=h_sal,
+            esIncompleta=j["incompleta"],
+        ))
     else:
-        items, errs = armar_solicitudes(res["registros"], tipo)
-        errores += errs
-
-    ids = {i["id"] for i in items}
-    colabs = {}
-    if ids:
-        colabs = {c.cedula: c for c in db.query(Colaborador).filter(Colaborador.cedula.in_(ids)).all()}
-
-    for it in items:
-        c = colabs.get(it["id"])
-        it["existe"] = False
-        if not c:
-            continue
-        if tipo == "Marcaciones":
-            q = db.query(Marcacion.idMarcacion).filter_by(idColaborador=c.idColaborador, fechaJornada=it["fecha"])
-        else:
-            q = db.query(SolicitudNovedad.idSolicitud).filter_by(
-                idColaborador=c.idColaborador, tipoNovedad=it["tipoNovedad"],
-                fechaInicio=it["fechaInicio"], fechaFin=it["fechaFin"], horas=it["horas"])
-        it["existe"] = q.first() is not None
-
-    desconocidos = sorted(ids - set(colabs))
-    return res, items, errores, colabs, desconocidos
+        m.horaEntradaReal = h_ent
+        m.horaSalidaReal = h_sal
+        m.esIncompleta = j["incompleta"]
 
 
-def _resumen(tipo, items, errores, desconocidos):
-    r = {"tipo": tipo, "total": len(items),
-         "nuevos": sum(1 for i in items if not i["existe"]),
-         "ya_existentes": sum(1 for i in items if i["existe"]),
-         "ids_desconocidos": len(desconocidos), "errores": len(errores)}
-    if tipo == "Marcaciones":
-        r["incompletas"] = sum(1 for i in items if i["incompleta"])
-        r["nota"] = "Las marcaciones ya existentes se actualizan, no se duplican."
-    else:
-        r["pendientes"] = sum(1 for i in items if i["estado"] == "Pendiente")
-        r["nota"] = "Las solicitudes ya existentes se omiten. Solo las Aprobadas cuentan para nómina."
-    return r
-
-
-def _hhmm(dt):
-    return dt.strftime("%H:%M") if dt else None
+def _insert_solicitud(db: Session, col: Colaborador, r: dict):
+    existing = (
+        db.query(SolicitudNovedad)
+        .filter(
+            SolicitudNovedad.idColaborador == col.idColaborador,
+            SolicitudNovedad.tipoNovedad == r["tipoNovedad"],
+            SolicitudNovedad.fechaInicio == r["fechaInicio"],
+            SolicitudNovedad.fechaFin == r["fechaFin"],
+            SolicitudNovedad.horas == r["horas"],
+        )
+        .first()
+    )
+    if existing:
+        existing.estadoAprobacion = r["estado"]
+        return
+    db.add(SolicitudNovedad(
+        idColaborador=col.idColaborador,
+        tipoNovedad=r["tipoNovedad"],
+        fechaInicio=r["fechaInicio"],
+        fechaFin=r["fechaFin"],
+        horas=r["horas"],
+        estadoAprobacion=r["estado"],
+    ))
 
 
 @router.post("/preview")
-async def vista_previa(archivo: UploadFile = File(...),
-                       usuario=Depends(exigir_rol("RRHH")),
-                       db: Session = Depends(obtener_db)):
-    nombre, contenido = await _leer(archivo)
-    res, items, errores, _, desconocidos = _evaluar(contenido, db)
-    tipo = res["tipo"]
-    muestra = []
-    for it in items[:15]:
-        if tipo == "Marcaciones":
-            muestra.append({"id": it["id"], "fecha": str(it["fecha"]), "entrada": _hhmm(it["entrada"]),
-                            "salida": _hhmm(it["salida"]), "incompleta": it["incompleta"],
-                            "accion": "Actualizar" if it["existe"] else "Nueva"})
-        else:
-            muestra.append({"id": it["id"], "tipo": it["tipoNovedad"], "inicio": str(it["fechaInicio"]),
-                            "fin": str(it["fechaFin"]), "horas": it["horas"], "estado": it["estado"],
-                            "motivo": it["motivo"], "accion": "Omitir (ya existe)" if it["existe"] else "Nueva"})
-    return {"archivo": nombre, "hojas": res["hojas"],
-            "columnas_detectadas": res["columnas"],
-            "resumen": _resumen(tipo, items, errores, desconocidos),
-            "ids_desconocidos": desconocidos[:50],
-            "errores": errores[:100], "muestra": muestra}
+async def preview(
+    archivo: Optional[UploadFile] = File(None),
+    file: Optional[UploadFile] = File(None),
+    usuario=Depends(exigir_rol("RRHH")),
+):
+    upload = archivo or file
+    if not upload:
+        raise HTTPException(400, "No se recibió ningún archivo.")
+    if upload.filename.lower().endswith(".txt"):
+        raise HTTPException(
+            400,
+            "El archivo .txt recibido es un documento de texto (acta referencial), "
+            "no un cronograma estructurado por colaborador y fecha. "
+            "Descargue y complete la plantilla Excel de Turnos.",
+        )
+    contenido = await upload.read()
+    try:
+        resultado = analizar(contenido)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return resultado
 
 
 @router.post("/confirm")
-async def confirmar(archivo: UploadFile = File(...),
-                    usuario=Depends(exigir_rol("RRHH")),
-                    db: Session = Depends(obtener_db)):
-    nombre, contenido = await _leer(archivo)
-    res, items, errores, colabs, desconocidos = _evaluar(contenido, db)
-    tipo = res["tipo"]
-    resumen = _resumen(tipo, items, errores, desconocidos)
+async def confirm(
+    archivo: Optional[UploadFile] = File(None),
+    file: Optional[UploadFile] = File(None),
+    db: Session = Depends(obtener_db),
+    usuario=Depends(exigir_rol("RRHH")),
+):
+    upload = archivo or file
+    if not upload:
+        raise HTTPException(400, "No se recibió ningún archivo.")
+    if upload.filename.lower().endswith(".txt"):
+        raise HTTPException(
+            400,
+            "El archivo .txt no es un cronograma estructurado. "
+            "Descargue y complete la plantilla Excel de Turnos.",
+        )
+    contenido = await upload.read()
+    try:
+        resultado = analizar(contenido)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
-    # IDs nuevos: se crean como PendienteAlta para que RR. HH. los revise
-    for ident in desconocidos:
-        nombre_c = next((i["nombre"] for i in items if i["id"] == ident and i["nombre"]), "")
-        c = Colaborador(cedula=ident[:20],
-                        nombresCompletos=(nombre_c or f"Pendiente de alta ({ident})")[:150],
-                        estadoRegistro="PendienteAlta")
-        db.add(c)
-        db.flush()
-        colabs[ident] = c
+    tipo = resultado["tipo"]
+    if tipo == "Turnos":
+        raise HTTPException(400, "Importación de turnos pendiente de plantilla Excel estandarizada.")
 
+    fechas = set()
     procesados = 0
-    for it in items:
-        c = colabs[it["id"]]
+
+    try:
         if tipo == "Marcaciones":
-            m = db.query(Marcacion).filter_by(idColaborador=c.idColaborador, fechaJornada=it["fecha"]).first()
-            if not m:
-                m = Marcacion(idColaborador=c.idColaborador, fechaJornada=it["fecha"])
-                db.add(m)
-            if it["entrada"]:
-                m.horaEntradaReal = it["entrada"].time()
-            if it["salida"]:
-                m.horaSalidaReal = it["salida"].time()
-            m.esIncompleta = m.horaEntradaReal is None or m.horaSalidaReal is None
-            procesados += 1
-        elif not it["existe"]:
-            db.add(SolicitudNovedad(idColaborador=c.idColaborador, tipoNovedad=it["tipoNovedad"],
-                                    fechaInicio=it["fechaInicio"], fechaFin=it["fechaFin"],
-                                    horas=it["horas"], estadoAprobacion=it["estado"]))
-            procesados += 1
+            jornadas = armar_jornadas(resultado["registros"])
+            for j in jornadas:
+                col = _get_or_create_colab(db, j["id"], j.get("nombre", ""), j.get("area", ""))
+                _upsert_marcacion(db, col, j)
+                fechas.add(j["fecha"])
+                procesados += 1
+        elif tipo in ("Permiso", "HoraExtra"):
+            for r in resultado["registros"]:
+                col = _get_or_create_colab(db, r["id"], r.get("nombre", ""), "")
+                _insert_solicitud(db, col, r)
+                fechas.add(r["fechaInicio"])
+                procesados += 1
+        elif tipo == "ConsolidadoHoras":
+            procesados = len(resultado["registros"])
 
-    carga = CargaArchivo(tipoReporte=tipo, nombreArchivo=nombre[:200], registrosProcesados=procesados,
-                         estadoCarga="Exitoso" if not errores else "Con observaciones")
-    db.add(carga)
-    db.commit()
-    return {"idCarga": carga.idCarga, "estado": carga.estadoCarga, "procesados": procesados,
-            "resumen": resumen, "errores": errores[:100]}
+        db.add(CargaArchivo(
+            tipoReporte=tipo,
+            nombreArchivo=upload.filename,
+            registrosProcesados=procesados,
+        ))
+
+        evaluacion = None
+        if fechas and tipo in ("Marcaciones", "Permiso", "HoraExtra"):
+            desde = min(fechas) - timedelta(days=1)
+            hasta = max(fechas) + timedelta(days=1)
+            if (hasta - desde).days > 45:
+                desde = hasta - timedelta(days=45)
+            evaluacion = evaluar_rango(db, desde, hasta, commit=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="No se pudo confirmar la importación.")
+
+    return {
+        "ok": True,
+        "tipo": tipo,
+        "registrosProcesados": procesados,
+        "errores": resultado["errores"],
+        "evaluacion": evaluacion,
+    }
 
 
-@router.get("")
-def historial(usuario=Depends(exigir_rol("RRHH", "Contabilidad")), db: Session = Depends(obtener_db)):
-    cargas = db.query(CargaArchivo).order_by(CargaArchivo.idCarga.desc()).limit(50).all()
-    return [{"idCarga": c.idCarga, "tipoReporte": c.tipoReporte, "nombreArchivo": c.nombreArchivo,
-             "fechaHoraCarga": c.fechaHoraCarga.isoformat(), "registrosProcesados": c.registrosProcesados,
-             "estadoCarga": c.estadoCarga} for c in cargas]
+@router.post("/reevaluar")
+def reevaluar(
+    desde: str,
+    hasta: str,
+    db: Session = Depends(obtener_db),
+    usuario=Depends(exigir_rol("RRHH")),
+):
+    from datetime import date as _date
+    try:
+        d1 = _date.fromisoformat(desde)
+        d2 = _date.fromisoformat(hasta)
+    except Exception:
+        raise HTTPException(400, "Formato de fecha inválido. Use YYYY-MM-DD.")
+    if d2 < d1:
+        raise HTTPException(400, "La fecha 'hasta' es anterior a 'desde'.")
+    return evaluar_rango(db, d1, d2)

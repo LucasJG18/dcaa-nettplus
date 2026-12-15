@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from base_datos import obtener_db
 from entidad.tablas import Usuario
-from seguridad import crear_token_sesion, verificar_hash
+from seguridad import crear_token_sesion, generar_hash, necesita_migracion, verificar_hash
 
 router = APIRouter(prefix="/api/auth", tags=["UC-001 Autenticación"])
 
@@ -30,11 +30,15 @@ def iniciar_sesion(datos: LoginRequest, db: Session = Depends(obtener_db)):
         if usuario.intentosFallidos >= 5:
             usuario.bloqueadoHasta = ahora + timedelta(minutes=15)
             usuario.intentosFallidos = 0
+            db.commit()
+            raise HTTPException(status_code=status.HTTP_423_LOCKED, detail="Cuenta bloqueada por 15 minutos")
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Credenciales incorrectas")
 
     usuario.intentosFallidos = 0
     usuario.bloqueadoHasta = None
+    if necesita_migracion(usuario.passwordHash):
+        usuario.passwordHash = generar_hash(datos.password)
     db.commit()
 
     token = crear_token_sesion(usuario, db)

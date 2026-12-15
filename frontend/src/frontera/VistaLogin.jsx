@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { peticionApi } from '../api';
 
 const DEMO_USERS = {
   'rrhh@nettplus.ec': {
@@ -68,60 +69,77 @@ export default function VistaLogin({ onLoginExitoso }) {
     setErrorMessage(null);
     setIsLoading(true);
 
-      try {
+    try {
       const normalizedEmail = email.trim().toLowerCase();
-      const matchedUser = DEMO_USERS[normalizedEmail];
       const USUARIO_BACKEND = {
         'rrhh@nettplus.ec': 'rrhh',
         'contabilidad@nettplus.ec': 'contabilidad',
         'tcordova@nettplus.ec': 'do_talento',
       };
+      const matchedUser = DEMO_USERS[normalizedEmail];
+      // Acepta email demo mapeado, o username directo (ej. "rrhh", "nuevo_usuario")
+      const usernameBackend =
+        USUARIO_BACKEND[normalizedEmail] ||
+        email.trim();
 
-      let resp = null;
-      let data = null;
+      let data;
       try {
-        resp = await fetch('http://localhost:8000/api/auth/login', {
+        data = await peticionApi('/api/auth/login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: USUARIO_BACKEND[normalizedEmail] || normalizedEmail,
-            password,
-          }),
+          body: JSON.stringify({ username: usernameBackend, password }),
         });
-        data = await resp.json();
-      } catch {
-        setErrorMessage('No se pudo conectar con el servidor. Verifica que el backend esté activo.');
+      } catch (err) {
+        if (!err.status) {
+          setErrorMessage('No se pudo conectar con el servidor. Verifica que el backend esté activo.');
+          return;
+        }
+        if (err.status === 423) {
+          setErrorMessage(err.message || 'Cuenta bloqueada temporalmente.');
+          return;
+        }
+        if (err.status === 401 || err.status === 403) {
+          const nextAttempts = failedAttempts + 1;
+          setFailedAttempts(nextAttempts);
+          if (nextAttempts >= 5) {
+            const lockTimestamp = Date.now() + 15 * 60 * 1000;
+            setLockedUntil(lockTimestamp);
+            setSecondsRemaining(15 * 60);
+            setErrorMessage(
+              'Cuenta bloqueada temporalmente por seguridad (RS-02) tras 5 intentos fallidos.'
+            );
+          } else {
+            setErrorMessage(
+              `Credenciales inválidas. Intento ${nextAttempts} de 5 antes del bloqueo preventivo.`
+            );
+          }
+          return;
+        }
+        setErrorMessage(err.message || `Error del servidor (${err.status}).`);
         return;
       }
 
-      if (resp.ok && matchedUser) {
-        setFailedAttempts(0);
+      const token = data.access_token || data.token;
+      const rol = data.rol || data.role || (data.user && data.user.rol);
 
-        // El token real se guarda siempre: la API lo necesita para cada llamada
-        localStorage.setItem('dcaa_token', data.access_token);
-        localStorage.setItem('dcaa_rol', data.rol);
-        localStorage.setItem('dcaa_user', matchedUser.username);
-
-        onLoginExitoso({ ...matchedUser, rol: data.rol });
-      } else if (resp.status === 423) {
-        setErrorMessage(data?.detail || 'Cuenta bloqueada temporalmente.');
-      } else {
-        const nextAttempts = failedAttempts + 1;
-        setFailedAttempts(nextAttempts);
-
-        if (nextAttempts >= 5) {
-          const lockTimestamp = Date.now() + 15 * 60 * 1000;
-          setLockedUntil(lockTimestamp);
-          setSecondsRemaining(15 * 60);
-          setErrorMessage(
-            'Cuenta bloqueada temporalmente por seguridad (RS-02) tras 5 intentos fallidos.'
-          );
-        } else {
-          setErrorMessage(
-            `Credenciales inválidas. Intento ${nextAttempts} de 5 antes del bloqueo preventivo.`
-          );
-        }
+      if (!token) {
+        setErrorMessage('El servidor respondió sin token. Revisa /api/auth/login en el backend.');
+        return;
       }
+
+      setFailedAttempts(0);
+      localStorage.setItem('dcaa_token', token);
+      if (rol) localStorage.setItem('dcaa_rol', rol);
+      localStorage.setItem(
+        'dcaa_user',
+        data.username || (matchedUser && matchedUser.username) || usernameBackend
+      );
+
+      // Si existe en DEMO_USERS, conserva su info; si no, arma un perfil mínimo
+      const userInfo = matchedUser
+        ? { ...matchedUser, rol: rol || matchedUser.rol }
+        : { username: data.username || usernameBackend, rol: rol || 'DO', nombre: data.username || usernameBackend };
+
+      onLoginExitoso(userInfo);
     } finally {
       setIsLoading(false);
     }
@@ -554,12 +572,12 @@ export default function VistaLogin({ onLoginExitoso }) {
                 </span>
                 <input
                   id="email"
-                  type="email"
+                  type="text"
                   required
                   disabled={isLocked}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="usuario@nettplus.ec"
+                  placeholder="usuario@nettplus.ec o usuario"
                   className="dcaa-input"
                 />
               </div>

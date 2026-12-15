@@ -1,55 +1,122 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { peticionApi } from '../api';
 
 const CORTES_DO = [
-  { id: '2026-10', label: 'Octubre 2026 (21 sep – 20 oct)' },
   { id: '2026-11', label: 'Noviembre 2026 (21 oct – 20 nov)' },
+  { id: '2026-10', label: 'Octubre 2026 (21 sep – 20 oct)' },
   { id: '2026-09', label: 'Septiembre 2026 (21 ago – 20 sep)' },
 ];
 
 const AREAS_NETTPLUS = [
-  'Todas las áreas',
-  'Instalaciones',
-  'Soporte',
-  'Operaciones',
-  'Ventas',
-  'Administración',
+  { id: '', label: 'Todas las áreas' },
+  { id: '1', label: 'Operaciones' },
+  { id: '2', label: 'Soporte Técnico' },
+  { id: '3', label: 'Administración' },
 ];
 
 function formatearDecimal(val, sufijo = '') {
   if (val === null || val === undefined || Number.isNaN(Number(val))) {
-    return `—${sufijo ? ` ${sufijo}` : ''}`;
+    return `0,0${sufijo ? ` ${sufijo}` : ''}`;
   }
   return `${Number(val).toFixed(1).replace('.', ',')}${sufijo ? ` ${sufijo}` : ''}`;
 }
 
 export default function VistaIndicadoresDO({ datos = null }) {
   const [corteId, setCorteId] = useState(CORTES_DO[0].id);
-  const [areaFiltro, setAreaFiltro] = useState('Todas las áreas');
+  const [areaFiltro, setAreaFiltro] = useState('');
   const [puntoActivoIdx, setPuntoActivoIdx] = useState(null);
+  const [indicadoresApi, setIndicadoresApi] = useState(null);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState(null);
 
-  const kpis = datos?.kpis ?? {
-    tasaAtrasos: null,
-    deltaAtrasos: null,
-    ausentismo: null,
-    deltaAusentismo: null,
-    horasExtras: 0,
-    deltaHorasExtras: null,
-    headcount: 0,
-    deltaHeadcount: null,
-    rotacion: null,
-    deltaRotacion: null,
-  };
+  const [anio, mes] = useMemo(() => corteId.split('-').map(Number), [corteId]);
+
+  useEffect(() => {
+    let activo = true;
+    setCargando(true);
+    setError(null);
+    const params = new URLSearchParams({ anio: String(anio), mes: String(mes) });
+    if (areaFiltro) params.set('idArea', areaFiltro);
+
+    peticionApi(`/api/v1/do/indicadores?${params.toString()}`)
+      .then((res) => {
+        if (activo) setIndicadoresApi(res);
+      })
+      .catch((err) => {
+        if (activo) {
+          setError(err.message || 'No se pudieron cargar los indicadores de DO.');
+          setIndicadoresApi(null);
+        }
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [anio, mes, areaFiltro]);
+
+  const kpis = useMemo(() => {
+    if (datos?.kpis) return datos.kpis;
+    if (!indicadoresApi) {
+      return {
+        tasaAtrasos: null,
+        deltaAtrasos: null,
+        ausentismo: null,
+        deltaAusentismo: null,
+        horasExtras: 0,
+        deltaHorasExtras: null,
+        headcount: 0,
+        deltaHeadcount: null,
+        rotacion: null,
+        deltaRotacion: null,
+      };
+    }
+    return {
+      tasaAtrasos: indicadoresApi.tasaAtrasos ?? 0,
+      deltaAtrasos: `Corte ${indicadoresApi.periodo?.mes}/${indicadoresApi.periodo?.anio}`,
+      ausentismo: indicadoresApi.tasaAusentismo ?? 0,
+      deltaAusentismo: `${indicadoresApi.periodo?.mes}/${indicadoresApi.periodo?.anio}`,
+      horasExtras: indicadoresApi.horasExtrasTotales ?? 0,
+      deltaHorasExtras: 'Aprobadas',
+      headcount: indicadoresApi.headcountActivo ?? 0,
+      deltaHeadcount: 'Activos',
+      rotacion: indicadoresApi.tasaRotacion ?? 0,
+      deltaRotacion: `${indicadoresApi.bajasMes ?? 0} bajas`,
+    };
+  }, [datos, indicadoresApi]);
+
+  const areasOpciones = useMemo(() => {
+    const disp = indicadoresApi?.areasDisponibles;
+    if (Array.isArray(disp) && disp.length > 0) {
+      return [
+        { id: '', label: 'Todas las áreas' },
+        ...disp.map((a) => ({ id: String(a.id), label: a.nombre })),
+      ];
+    }
+    return AREAS_NETTPLUS;
+  }, [indicadoresApi]);
 
   const atrasosPorArea = useMemo(() => {
-    const lista = datos?.atrasosPorArea ?? [];
-    const filtrada =
-      areaFiltro === 'Todas las áreas'
-        ? lista
-        : lista.filter((item) => item.area === areaFiltro);
-    return [...filtrada].sort((a, b) => Number(b.porcentaje) - Number(a.porcentaje));
-  }, [datos, areaFiltro]);
+    const lista =
+      datos?.atrasosPorArea ??
+      (indicadoresApi?.atrasosPorArea || []).map((item) => ({
+        area: item.area,
+        porcentaje: item.tasaAtrasos ?? 0,
+        totalAtrasos: item.totalAtrasos ?? 0,
+        totalEvaluados: item.totalEvaluados ?? 0,
+      }));
+    return [...lista].sort((a, b) => Number(b.porcentaje) - Number(a.porcentaje));
+  }, [datos, indicadoresApi]);
 
-  const tendenciaMensual = datos?.tendenciaMensual ?? [];
+  const tendenciaMensual = useMemo(() => {
+    if (datos?.tendenciaMensual) return datos.tendenciaMensual;
+    return (indicadoresApi?.historicoMensual || []).map((item) => ({
+      mes: item.periodo,
+      valor: item.tasaAtrasos ?? 0,
+    }));
+  }, [datos, indicadoresApi]);
 
   const indiceSeleccionado =
     puntoActivoIdx !== null && puntoActivoIdx < tendenciaMensual.length
@@ -144,7 +211,10 @@ export default function VistaIndicadoresDO({ datos = null }) {
   const padB = 28;
   const plotW = chartW - padL - padR;
   const plotH = chartH - padT - padB;
-  const maxY = 10;
+  const maxY = useMemo(() => {
+    const maxVal = Math.max(...tendenciaMensual.map((t) => Number(t.valor || 0)), 0);
+    return Math.max(10, Math.ceil(maxVal / 5) * 5);
+  }, [tendenciaMensual]);
 
   const puntosSVG = useMemo(() => {
     if (tendenciaMensual.length === 0) return [];
@@ -157,7 +227,7 @@ export default function VistaIndicadoresDO({ datos = null }) {
       const y = padT + plotH - (val / maxY) * plotH;
       return { ...item, x, y, val };
     });
-  }, [tendenciaMensual, plotW, plotH]);
+  }, [tendenciaMensual, plotW, plotH, maxY]);
 
   const linePath = puntosSVG
     .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
@@ -168,7 +238,7 @@ export default function VistaIndicadoresDO({ datos = null }) {
       ? `${linePath} L ${puntosSVG[puntosSVG.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${puntosSVG[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
       : '';
 
-  const hayDatos = atrasosPorArea.length > 0 || tendenciaMensual.length > 0;
+  const hayDatos = Boolean(indicadoresApi) || atrasosPorArea.length > 0 || tendenciaMensual.length > 0;
 
   return (
     <div className="bento-ind-wrap">
@@ -405,9 +475,9 @@ export default function VistaIndicadoresDO({ datos = null }) {
               onChange={(e) => setAreaFiltro(e.target.value)}
               className="ind-pill-select"
             >
-              {AREAS_NETTPLUS.map((a) => (
-                <option key={a} value={a}>
-                  {a}
+              {areasOpciones.map((a) => (
+                <option key={a.id || 'todas'} value={a.id}>
+                  {a.label}
                 </option>
               ))}
             </select>
@@ -426,6 +496,30 @@ export default function VistaIndicadoresDO({ datos = null }) {
           </div>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '1rem',
+              padding: '0.75rem 1rem',
+              borderRadius: 12,
+              background: '#FFF1F2',
+              border: '1px solid #FECDD3',
+              color: '#9F1239',
+              fontSize: '0.79rem',
+              fontWeight: 600,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        {cargando ? (
+          <div className="ind-empty-chart" aria-label="Cargando indicadores">
+            <div style={{ width: '55%', height: 12, background: '#E2E8F0', borderRadius: 6 }} />
+            <div style={{ width: '72%', height: 12, background: '#E2E8F0', borderRadius: 6, marginTop: 8 }} />
+          </div>
+        ) : (
         <div className="ind-kpi-shell">
           {tarjetasKPI.map((kpi) => (
             <div key={kpi.id} className="ind-kpi-tile">
@@ -451,6 +545,7 @@ export default function VistaIndicadoresDO({ datos = null }) {
             </div>
           ))}
         </div>
+        )}
       </section>
 
       {/* FILA INFERIOR: 2 GRÁFICOS ANALÍTICOS */}
@@ -537,7 +632,8 @@ export default function VistaIndicadoresDO({ datos = null }) {
                 </defs>
 
                 {/* Líneas guía horizontales (0, 2.5, 5, 7.5, 10) */}
-                {[0, 2.5, 5, 7.5, 10].map((tick) => {
+                {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                  const tick = Number((maxY * frac).toFixed(1));
                   const y = padT + plotH - (tick / maxY) * plotH;
                   return (
                     <g key={tick}>

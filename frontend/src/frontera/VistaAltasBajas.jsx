@@ -1,33 +1,86 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
+import { peticionApi } from '../api';
 
-const AREAS_OPCIONES = ['Instalaciones', 'Soporte', 'Operaciones', 'Ventas', 'Administración'];
+const AREAS_OPCIONES = [
+  { id: 1, label: 'Operaciones' },
+  { id: 2, label: 'Soporte Técnico' },
+  { id: 3, label: 'Administración' },
+];
 const MOTIVOS_BAJA = ['Renuncia voluntaria', 'Fin de contrato', 'Despido intempestivo', 'Abandono de cargo'];
 const MOTIVOS_ALTA = ['Nuevo ingreso', 'Reemplazo', 'Ampliación de cobertura', 'Reingreso'];
-const STORAGE_KEY_MOVS = 'dcaa_movimientos_personal';
 
 export default function VistaAltasBajas({ onMovimientosActualizados }) {
   const inputFileRef = useRef(null);
 
-  const [movimientos, setMovimientos] = useState(() => {
-    try {
-      const guardado = localStorage.getItem(STORAGE_KEY_MOVS);
-      return guardado ? JSON.parse(guardado) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [movimientos, setMovimientos] = useState([]);
+  const [empleados, setEmpleados] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [guardando, setGuardando] = useState(false);
+  const [importacionDisponible, setImportacionDisponible] = useState(true);
 
   const [cedula, setCedula] = useState('');
+  const [nombresCompletos, setNombresCompletos] = useState('');
   const [tipo, setTipo] = useState('Alta');
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
-  const [area, setArea] = useState('Soporte');
+  const [areaId, setAreaId] = useState(1);
   const [motivo, setMotivo] = useState(MOTIVOS_ALTA[0]);
   const [mensajeFeedback, setMensajeFeedback] = useState(null);
 
-  const persistirMovimientos = (listaNueva) => {
-    setMovimientos(listaNueva);
-    localStorage.setItem(STORAGE_KEY_MOVS, JSON.stringify(listaNueva));
-    if (onMovimientosActualizados) onMovimientosActualizados(listaNueva);
+  const cargarDatos = async () => {
+    setCargando(true);
+    try {
+      const [movsRes, empsRes] = await Promise.all([
+        peticionApi('/api/v1/do/movimientos'),
+        peticionApi('/api/v1/employees').catch(() => []),
+      ]);
+      const listaMovs = Array.isArray(movsRes) ? movsRes : [];
+      const listaEmps = Array.isArray(empsRes) ? empsRes : [];
+      setMovimientos(listaMovs);
+      setEmpleados(listaEmps);
+      if (onMovimientosActualizados) onMovimientosActualizados(listaMovs);
+    } catch (err) {
+      if (err?.status === 404) setImportacionDisponible(false);
+      setMensajeFeedback({
+        tipo: 'error',
+        texto: err.message || 'No se pudieron cargar los movimientos de personal.',
+      });
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  useEffect(() => {
+    cargarDatos();
+  }, []);
+
+  const mapaEmpleadosPorId = useMemo(() => {
+    const mapa = {};
+    for (const e of empleados) {
+      mapa[e.id] = e;
+    }
+    return mapa;
+  }, [empleados]);
+
+  const pendientesAlta = useMemo(
+    () => empleados.filter((e) => e.estado === 'PendienteAlta'),
+    [empleados]
+  );
+
+  const manejarCambioCedula = (val) => {
+    const limpio = val.trim();
+    setCedula(limpio);
+    const encontrado = empleados.find((e) => String(e.cedula) === limpio);
+    if (encontrado) {
+      setNombresCompletos(encontrado.nombres);
+    }
+  };
+
+  const seleccionarPendiente = (emp) => {
+    setCedula(String(emp.cedula));
+    setNombresCompletos(emp.nombres || '');
+    setTipo('Alta');
+    setMotivo(MOTIVOS_ALTA[0]);
+    setMensajeFeedback(null);
   };
 
   const cambiarTipo = (nuevoTipo) => {
@@ -35,37 +88,53 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
     setMotivo(nuevoTipo === 'Alta' ? MOTIVOS_ALTA[0] : MOTIVOS_BAJA[0]);
   };
 
-  const guardarMovimiento = (e) => {
+  const guardarMovimiento = async (e) => {
     e.preventDefault();
-    if (!cedula.trim() || cedula.trim().length < 10) {
-      setMensajeFeedback({ tipo: 'error', texto: 'Ingresa una cédula válida de 10 dígitos.' });
+    if (!cedula.trim()) {
+      setMensajeFeedback({ tipo: 'error', texto: 'Ingresa la cédula o ID del colaborador.' });
       return;
     }
+    const nombreFinal =
+      nombresCompletos.trim() ||
+      empleados.find((emp) => String(emp.cedula) === cedula.trim())?.nombres ||
+      `Colaborador ${cedula.trim()}`;
 
-    const [yyyy, mm, dd] = fecha.split('-');
-    const nuevo = {
-      id: Date.now(),
-      cedula: cedula.trim(),
-      fechaCorta: `${dd}/${mm}`,
-      fechaCompleta: `${dd}/${mm}/${yyyy}`,
-      tipo,
-      area,
-      motivo,
-    };
-
-    const actualizados = [nuevo, ...movimientos];
-    persistirMovimientos(actualizados);
-    setCedula('');
-    setMensajeFeedback({
-      tipo: 'ok',
-      texto: `Movimiento de ${tipo.toLowerCase()} registrado correctamente para cédula ${nuevo.cedula}.`,
-    });
+    setGuardando(true);
+    setMensajeFeedback(null);
+    try {
+      await peticionApi('/api/v1/do/movimientos', {
+        method: 'POST',
+        body: JSON.stringify({
+          cedula: cedula.trim(),
+          nombresCompletos: nombreFinal,
+          idArea: Number(areaId) || null,
+          tipoMovimiento: tipo,
+          fechaEfectiva: fecha,
+          observacion: motivo,
+        }),
+      });
+      await cargarDatos();
+      setCedula('');
+      setNombresCompletos('');
+      setMensajeFeedback({
+        tipo: 'ok',
+        texto: `Movimiento de ${tipo.toLowerCase()} registrado correctamente para ${nombreFinal} (${cedula.trim()}).`,
+      });
+    } catch (err) {
+      setMensajeFeedback({
+        tipo: 'error',
+        texto: err.message || 'No se pudo registrar el movimiento.',
+      });
+    } finally {
+      setGuardando(false);
+    }
   };
 
   const limpiarFormulario = () => {
     setCedula('');
+    setNombresCompletos('');
     setTipo('Alta');
-    setArea('Soporte');
+    setAreaId(1);
     setMotivo(MOTIVOS_ALTA[0]);
     setMensajeFeedback(null);
   };
@@ -73,45 +142,34 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
   const manejarArchivoHistorico = async (file) => {
     if (!file) return;
 
-    if (file.name.toLowerCase().endsWith('.csv')) {
-      const texto = await file.text();
-      const lineas = texto
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-
-      const parseados = [];
-      for (let i = 1; i < lineas.length; i++) {
-        const cols = lineas[i].split(/[,;]/).map((c) => c.replace(/^"|"$/g, '').trim());
-        if (cols.length >= 4) {
-          const [fRaw, aRaw, tRaw, mRaw] = cols;
-          const tipoNorm = tRaw.toLowerCase().includes('baja') ? 'Baja' : 'Alta';
-          parseados.push({
-            id: Date.now() + i,
-            cedula: 'Histórico CSV',
-            fechaCorta: fRaw.slice(0, 5),
-            fechaCompleta: fRaw,
-            tipo: tipoNorm,
-            area: aRaw || 'Operaciones',
-            motivo: mRaw || (tipoNorm === 'Alta' ? 'Nuevo ingreso' : 'Renuncia'),
-          });
-        }
-      }
-
-      if (parseados.length > 0) {
-        persistirMovimientos([...parseados, ...movimientos]);
-        setMensajeFeedback({
-          tipo: 'ok',
-          texto: `Se importaron ${parseados.length} movimientos históricos desde ${file.name}.`,
-        });
-        return;
-      }
+    setGuardando(true);
+    setMensajeFeedback(null);
+    try {
+      const fd = new FormData();
+      fd.append('archivo', file);
+      const res = await peticionApi('/api/v1/do/movimientos/import', {
+        method: 'POST',
+        body: fd,
+      });
+      await cargarDatos();
+      const errsCount = Array.isArray(res?.errores) ? res.errores.length : 0;
+      setMensajeFeedback({
+        tipo: res?.procesados > 0 ? 'ok' : 'error',
+        texto:
+          res?.procesados > 0
+            ? `Se procesaron ${res.procesados} movimientos desde ${file.name}${errsCount ? ` (${errsCount} filas omitidas)` : ''}.`
+            : `No se procesaron filas válidas en ${file.name}. Verifica las columnas requeridas.`,
+      });
+    } catch (err) {
+      if (err?.status === 404) setImportacionDisponible(false);
+      setMensajeFeedback({
+        tipo: 'error',
+        texto: err.message || `No se pudo importar el archivo "${file.name}".`,
+      });
+    } finally {
+      setGuardando(false);
+      if (inputFileRef.current) inputFileRef.current.value = '';
     }
-
-    setMensajeFeedback({
-      tipo: 'ok',
-      texto: `Archivo "${file.name}" recibido en cola para sincronización con backend.`,
-    });
   };
 
   const motivosLista = tipo === 'Alta' ? MOTIVOS_ALTA : MOTIVOS_BAJA;
@@ -258,15 +316,29 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
         <form onSubmit={guardarMovimiento} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
           <div>
             <label className="ab-label" htmlFor="ab-cedula">
-              Colaborador (cédula)
+              Colaborador (cédula o ID)
             </label>
             <input
               id="ab-cedula"
               type="text"
-              maxLength={10}
-              placeholder="Ej. 1108901236"
+              maxLength={20}
+              placeholder="Ej. 1108901236 o 135"
               value={cedula}
-              onChange={(e) => setCedula(e.target.value.replace(/\D/g, ''))}
+              onChange={(e) => manejarCambioCedula(e.target.value)}
+              className="ab-input"
+            />
+          </div>
+
+          <div>
+            <label className="ab-label" htmlFor="ab-nombres">
+              Nombres completos
+            </label>
+            <input
+              id="ab-nombres"
+              type="text"
+              placeholder="Ej. Ana María Torres"
+              value={nombresCompletos}
+              onChange={(e) => setNombresCompletos(e.target.value)}
               className="ab-input"
             />
           </div>
@@ -312,13 +384,13 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
             </label>
             <select
               id="ab-area"
-              value={area}
-              onChange={(e) => setArea(e.target.value)}
+              value={areaId}
+              onChange={(e) => setAreaId(Number(e.target.value))}
               className="ab-input"
             >
               {AREAS_OPCIONES.map((a) => (
-                <option key={a} value={a}>
-                  {a}
+                <option key={a.id} value={a.id}>
+                  {a.label}
                 </option>
               ))}
             </select>
@@ -360,18 +432,19 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginTop: '0.35rem' }}>
             <button
               type="submit"
+              disabled={guardando}
               style={{
                 padding: '0.62rem 1.25rem',
                 borderRadius: 12,
                 border: 'none',
-                background: '#233A84',
+                background: guardando ? '#94A3B8' : '#233A84',
                 color: '#FFFFFF',
                 fontSize: '0.8rem',
                 fontWeight: 700,
-                cursor: 'pointer',
+                cursor: guardando ? 'not-allowed' : 'pointer',
               }}
             >
-              ✓ Guardar movimiento
+              {guardando ? 'Guardando...' : '✓ Guardar movimiento'}
             </button>
             <button
               type="button"
@@ -400,7 +473,7 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
             Cargar Excel histórico
           </h3>
 
-          <div
+          {importacionDisponible && <div
             onClick={() => inputFileRef.current?.click()}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
@@ -436,33 +509,70 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
               Arrastra el archivo aquí o examina
             </div>
             <div style={{ fontSize: '0.73rem', color: '#6B7280', marginTop: '0.2rem' }}>
-              Columnas: fecha, área, tipo, motivo
+              Columnas: cédula, tipo, fecha, área, motivo, nombres (.xlsx / .csv)
+            </div>
+          </div>}
+        </div>
+
+        {pendientesAlta.length > 0 && (
+          <div>
+            <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '0.92rem', fontWeight: 800, color: '#A16207' }}>
+              Pendientes de alta ({pendientesAlta.length})
+            </h3>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+              {pendientesAlta.slice(0, 8).map((emp) => (
+                <button
+                  key={emp.id}
+                  type="button"
+                  onClick={() => seleccionarPendiente(emp)}
+                  style={{
+                    padding: '0.32rem 0.7rem',
+                    borderRadius: 999,
+                    border: '1px solid #FDE047',
+                    background: '#FEFCE8',
+                    color: '#713F12',
+                    fontSize: '0.73rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {emp.nombres} ({emp.cedula})
+                </button>
+              ))}
             </div>
           </div>
-        </div>
+        )}
 
         <div>
           <h3 style={{ margin: '0 0 0.65rem 0', fontSize: '0.96rem', fontWeight: 800, color: '#111827' }}>
             Últimos movimientos
           </h3>
 
-          {movimientos.length > 0 ? (
+          {cargando ? (
+            <div style={{ background: '#F7F8FA', borderRadius: 14, padding: '1.5rem 1rem', textAlign: 'center', fontSize: '0.78rem', color: '#233A84', fontWeight: 600 }}>
+              Cargando movimientos...
+            </div>
+          ) : movimientos.length > 0 ? (
             <div style={{ borderRadius: 14, border: '1px solid #EEF2F6', overflowX: 'auto' }}>
               <table className="ab-table">
                 <thead>
                   <tr>
                     <th>Fecha</th>
                     <th>Tipo</th>
+                    <th>Colaborador</th>
                     <th>Área</th>
                     <th>Motivo</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {movimientos.slice(0, 6).map((mov) => {
+                  {movimientos.slice(0, 8).map((mov) => {
                     const esAlta = mov.tipo === 'Alta';
+                    const emp = mapaEmpleadosPorId[mov.idColaborador];
+                    const nombreMostrar = mov.nombresCompletos || emp?.nombres || `ID #${mov.idColaborador}`;
+                    const cedulaMostrar = mov.cedula || emp?.cedula || '';
                     return (
                       <tr key={mov.id}>
-                        <td style={{ fontWeight: 700 }}>{mov.fechaCorta}</td>
+                        <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{mov.fecha}</td>
                         <td>
                           <span
                             style={{
@@ -488,8 +598,14 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
                             {mov.tipo}
                           </span>
                         </td>
-                        <td>{mov.area}</td>
-                        <td style={{ color: '#4B5563' }}>{mov.motivo}</td>
+                        <td>
+                          <div style={{ fontWeight: 600, color: '#111827' }}>{nombreMostrar}</div>
+                          {cedulaMostrar && (
+                            <div style={{ fontSize: '0.71rem', color: '#6B7280' }}>Céd. {cedulaMostrar}</div>
+                          )}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{mov.area || 'Sin área'}</td>
+                        <td style={{ color: '#4B5563' }}>{mov.observacion || '—'}</td>
                       </tr>
                     );
                   })}
@@ -507,7 +623,7 @@ export default function VistaAltasBajas({ onMovimientosActualizados }) {
                 color: '#6B7280',
               }}
             >
-              Aún no se han registrado altas ni bajas en esta sesión.
+              Aún no se han registrado altas ni bajas en el sistema.
             </div>
           )}
         </div>

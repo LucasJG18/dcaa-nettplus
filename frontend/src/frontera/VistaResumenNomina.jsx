@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { peticionApi, descargarBlobApi } from '../api';
 
 const CORTES_DISPONIBLES = [
   { id: '2026-11', label: 'Noviembre 2026 (21 oct – 20 nov)', inicio: '2026-10-21', fin: '2026-11-20' },
@@ -7,17 +8,16 @@ const CORTES_DISPONIBLES = [
 ];
 
 const COLUMNAS_PLANTILLA = [
-  { id: 'cedula', label: 'Cédula', obligatorio: false },
-  { id: 'horasTrabajadas', label: 'Horas Trab.', obligatorio: true },
-  { id: 'he50', label: 'H.E. 50 %', obligatorio: false },
-  { id: 'he100', label: 'H.E. 100 %', obligatorio: false },
-  { id: 'atrasos', label: 'Atrasos', obligatorio: false },
-  { id: 'ausencias', label: 'Ausencias', obligatorio: false },
-  { id: 'vacaciones', label: 'Vacac.', obligatorio: false },
-  { id: 'permisos', label: 'Permisos', obligatorio: false },
+  { id: 'cedula', label: 'Cédula', obligatorio: false, apiKey: 'cedula' },
+  { id: 'area', label: 'Área', obligatorio: false, apiKey: 'area' },
+  { id: 'diasTrabajados', label: 'Días trab.', obligatorio: false, apiKey: 'dias_trabajados' },
+  { id: 'diasEvaluados', label: 'Días eval.', obligatorio: true, apiKey: 'dias_evaluados' },
+  { id: 'minutosAtraso', label: 'Min. atraso', obligatorio: false, apiKey: 'minutos_atraso' },
+  { id: 'ausencias', label: 'Ausencias', obligatorio: false, apiKey: 'ausencias' },
+  { id: 'horasExtras', label: 'Horas extras', obligatorio: false, apiKey: 'horas_extras' },
 ];
 
-const STORAGE_KEY_COLS = 'dcaa_nomina_columnas_visibles';
+const STORAGE_KEY_COLS = 'dcaa_nomina_columnas_visibles_v3';
 
 export default function VistaResumenNomina({
   datos = null,
@@ -26,6 +26,17 @@ export default function VistaResumenNomina({
   onCambiarModalColumnas,
 }) {
   const [corteId, setCorteId] = useState(CORTES_DISPONIBLES[0].id);
+  const [areaId, setAreaId] = useState('');
+  const [busquedaLocal, setBusquedaLocal] = useState('');
+  const [filasPorPagina, setFilasPorPagina] = useState(15);
+  const [paginaActual, setPaginaActual] = useState(1);
+  const [ordenCol, setOrdenCol] = useState('default');
+  const [ordenDir, setOrdenDir] = useState('desc');
+
+  const [resumenApi, setResumenApi] = useState(null);
+  const [cargando, setCargando] = useState(true);
+  const [exportando, setExportando] = useState(false);
+  const [error, setError] = useState(null);
   const [columnasVisibles, setColumnasVisibles] = useState(() => {
     try {
       const guardado = localStorage.getItem(STORAGE_KEY_COLS);
@@ -35,46 +46,148 @@ export default function VistaResumenNomina({
     }
     return COLUMNAS_PLANTILLA.reduce((acc, col) => ({ ...acc, [col.id]: true }), {});
   });
+  const [borradorColumnas, setBorradorColumnas] = useState(columnasVisibles);
+
+  useEffect(() => {
+    if (modalColumnasAbierto) {
+      setBorradorColumnas(columnasVisibles);
+    }
+  }, [modalColumnasAbierto, columnasVisibles]);
 
   const corteActual =
     CORTES_DISPONIBLES.find((c) => c.id === corteId) || CORTES_DISPONIBLES[0];
 
-  const filasBase = datos?.colaboradores ?? [];
+  const [anioSeleccionado, mesSeleccionado] = useMemo(
+    () => corteId.split('-').map(Number),
+    [corteId]
+  );
+
+  useEffect(() => {
+    let activo = true;
+    setCargando(true);
+    setError(null);
+
+    const params = new URLSearchParams({
+      anio: String(anioSeleccionado),
+      mes: String(mesSeleccionado),
+    });
+    if (areaId) params.set('idArea', areaId);
+
+    peticionApi(`/api/v1/nomina/resumen?${params.toString()}`)
+      .then((res) => {
+        if (activo) {
+          setResumenApi(res);
+          setPaginaActual(1);
+        }
+      })
+      .catch((err) => {
+        if (activo) {
+          setError(err.message || 'No se pudo cargar el resumen de nómina.');
+          setResumenApi(null);
+        }
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [anioSeleccionado, mesSeleccionado, areaId]);
+
+  const areasDisponibles = resumenApi?.areasDisponibles ?? [];
+
+  const filasBase = useMemo(() => {
+    if (datos?.colaboradores) return datos.colaboradores;
+    const filas = resumenApi?.filas ?? [];
+    return filas.map((f) => ({
+      id: f.idColaborador,
+      cedula: f.cedula,
+      nombre: f.nombres,
+      area: f.area || 'Sin área',
+      diasTrabajados: Number(f.diasTrabajados ?? 0),
+      diasEvaluados: Number(f.diasEvaluados ?? 0),
+      minutosAtraso: Number(f.minutosAtraso ?? 0),
+      ausencias: Number(f.ausencias ?? 0),
+      horasExtras: Number(f.horasExtras ?? 0),
+    }));
+  }, [datos, resumenApi]);
+
+  const terminoBusqueda = (busquedaLocal || busquedaGlobal).trim().toLowerCase();
 
   const filasFiltradas = useMemo(() => {
-    if (!busquedaGlobal.trim()) return filasBase;
-    const q = busquedaGlobal.toLowerCase();
+    if (!terminoBusqueda) return filasBase;
     return filasBase.filter(
       (f) =>
-        f.nombre?.toLowerCase().includes(q) ||
-        f.cedula?.toLowerCase().includes(q) ||
-        f.area?.toLowerCase().includes(q)
+        f.nombre?.toLowerCase().includes(terminoBusqueda) ||
+        String(f.cedula || '').toLowerCase().includes(terminoBusqueda) ||
+        String(f.area || '').toLowerCase().includes(terminoBusqueda)
     );
-  }, [filasBase, busquedaGlobal]);
+  }, [filasBase, terminoBusqueda]);
+
+  const filasOrdenadas = useMemo(() => {
+    if (ordenCol === 'default') return filasFiltradas;
+    const copia = [...filasFiltradas];
+    copia.sort((a, b) => {
+      const va = a[ordenCol];
+      const vb = b[ordenCol];
+      let cmp = 0;
+      if (typeof va === 'number' && typeof vb === 'number') {
+        cmp = va - vb;
+      } else {
+        cmp = String(va || '').localeCompare(String(vb || ''), 'es', { numeric: true });
+      }
+      return ordenDir === 'asc' ? cmp : -cmp;
+    });
+    return copia;
+  }, [filasFiltradas, ordenCol, ordenDir]);
+
+  const totalFilas = filasOrdenadas.length;
+  const totalPaginas = Math.max(1, Math.ceil(totalFilas / filasPorPagina));
+  const paginaSegura = Math.min(paginaActual, totalPaginas);
+  const inicioIdx = (paginaSegura - 1) * filasPorPagina;
+  const finIdx = Math.min(inicioIdx + filasPorPagina, totalFilas);
+
+  const filasPaginadas = useMemo(
+    () => filasOrdenadas.slice(inicioIdx, finIdx),
+    [filasOrdenadas, inicioIdx, finIdx]
+  );
+
+  const manejarOrden = (colId) => {
+    if (ordenCol === colId) {
+      setOrdenDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setOrdenCol(colId);
+      setOrdenDir(
+        colId === 'nombre' || colId === 'cedula' || colId === 'area' ? 'asc' : 'desc'
+      );
+    }
+    setPaginaActual(1);
+  };
 
   const totales = useMemo(() => {
-    return filasFiltradas.reduce(
-      (acc, f) => ({
-        colaboradores: acc.colaboradores + 1,
-        horasTrabajadas: acc.horasTrabajadas + Number(f.horasTrabajadas || 0),
-        he50: acc.he50 + Number(f.he50 || 0),
-        he100: acc.he100 + Number(f.he100 || 0),
-        atrasos: acc.atrasos + Number(f.atrasos || 0),
-        ausencias: acc.ausencias + Number(f.ausencias || 0),
-        vacaciones: acc.vacaciones + Number(f.vacaciones || 0),
-        permisos: acc.permisos + Number(f.permisos || 0),
+    const acc = filasFiltradas.reduce(
+      (sum, f) => ({
+        colaboradores: sum.colaboradores + 1,
+        diasTrabajados: sum.diasTrabajados + Number(f.diasTrabajados || 0),
+        diasEvaluados: sum.diasEvaluados + Number(f.diasEvaluados || 0),
+        minutosAtraso: sum.minutosAtraso + Number(f.minutosAtraso || 0),
+        ausencias: sum.ausencias + Number(f.ausencias || 0),
+        horasExtras: sum.horasExtras + Number(f.horasExtras || 0),
       }),
       {
         colaboradores: 0,
-        horasTrabajadas: 0,
-        he50: 0,
-        he100: 0,
-        atrasos: 0,
+        diasTrabajados: 0,
+        diasEvaluados: 0,
+        minutosAtraso: 0,
         ausencias: 0,
-        vacaciones: 0,
-        permisos: 0,
+        horasExtras: 0,
       }
     );
+    return {
+      ...acc,
+      horasExtras: Number(acc.horasExtras.toFixed(2)),
+    };
   }, [filasFiltradas]);
 
   const columnasActivas = useMemo(
@@ -82,13 +195,15 @@ export default function VistaResumenNomina({
     [columnasVisibles]
   );
 
-  const toggleColumna = (col) => {
+  const toggleBorradorColumna = (col) => {
     if (col.obligatorio) return;
-    setColumnasVisibles((prev) => {
-      const siguiente = { ...prev, [col.id]: !prev[col.id] };
-      localStorage.setItem(STORAGE_KEY_COLS, JSON.stringify(siguiente));
-      return siguiente;
-    });
+    setBorradorColumnas((prev) => ({ ...prev, [col.id]: !prev[col.id] }));
+  };
+
+  const aplicarFormato = () => {
+    setColumnasVisibles(borradorColumnas);
+    localStorage.setItem(STORAGE_KEY_COLS, JSON.stringify(borradorColumnas));
+    if (onCambiarModalColumnas) onCambiarModalColumnas(false);
   };
 
   const restablecerColumnas = () => {
@@ -96,37 +211,39 @@ export default function VistaResumenNomina({
       (acc, col) => ({ ...acc, [col.id]: true }),
       {}
     );
+    setBorradorColumnas(porDefecto);
     setColumnasVisibles(porDefecto);
     localStorage.setItem(STORAGE_KEY_COLS, JSON.stringify(porDefecto));
   };
 
-  const exportarExcel = () => {
-    if (filasFiltradas.length === 0) return;
+  const exportarArchivo = async (formato) => {
+    if (filasFiltradas.length === 0 || exportando) return;
+    setExportando(true);
+    setError(null);
+    try {
+      const colsApi = ['nombres', ...columnasActivas.map((c) => c.apiKey)].join(',');
+      const params = new URLSearchParams({
+        anio: String(anioSeleccionado),
+        mes: String(mesSeleccionado),
+        formato,
+        columnas: colsApi,
+      });
+      if (areaId) params.set('idArea', areaId);
+      if (terminoBusqueda) params.set('q', terminoBusqueda);
 
-    const headers = ['Colaborador', ...columnasActivas.map((c) => c.label)];
-    const rows = filasFiltradas.map((f) => [
-      `"${f.nombre}"`,
-      ...columnasActivas.map((c) => (c.id === 'cedula' ? `"${f[c.id]}"` : f[c.id] ?? 0)),
-    ]);
-    const totalRow = [
-      'TOTAL',
-      ...columnasActivas.map((c) => (c.id === 'cedula' ? '' : totales[c.id] ?? 0)),
-    ];
-
-    const csv = [headers.join(','), ...rows.map((r) => r.join(',')), totalRow.join(',')].join('\n');
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `resumen_nomina_nettplus_${corteActual.id}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+      await descargarBlobApi(
+        `/api/v1/nomina/export?${params.toString()}`,
+        `nomina_${corteActual.inicio}_${corteActual.fin}.${formato}`
+      );
+    } catch (err) {
+      setError(err.message || `No se pudo exportar el archivo ${formato.toUpperCase()}.`);
+    } finally {
+      setExportando(false);
+    }
   };
 
-  const exportarPDF = () => {
-    if (filasFiltradas.length === 0) return;
-    window.print();
-  };
+  const exportarExcel = () => exportarArchivo('xlsx');
+  const exportarPDF = () => exportarArchivo('pdf');
 
   const hayDatos = filasFiltradas.length > 0;
 
@@ -317,6 +434,85 @@ export default function VistaResumenNomina({
           padding: 2.75rem 1.5rem;
           text-align: center;
         }
+        .rn-table-toolbar {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem;
+          margin-bottom: 1rem;
+        }
+        .rn-toolbar-filters {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.55rem;
+        }
+        .rn-search-input {
+          padding: 0.48rem 0.95rem;
+          border-radius: 999px;
+          border: 1px solid #E5E7EB;
+          background: #F9FAFB;
+          font-size: 0.79rem;
+          color: #111827;
+          min-width: 220px;
+          outline: none;
+        }
+        .rn-search-input:focus {
+          background: #FFFFFF;
+          border-color: #233A84;
+        }
+        .rn-th-sort {
+          cursor: pointer;
+          user-select: none;
+          transition: color 0.14s;
+        }
+        .rn-th-sort:hover {
+          color: #233A84;
+        }
+        .rn-pagination-bar {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem;
+          margin-top: 1rem;
+        }
+        .rn-page-btns {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.35rem;
+        }
+        .rn-page-btn {
+          min-width: 32px;
+          height: 32px;
+          padding: 0 0.65rem;
+          border-radius: 9px;
+          border: 1px solid #E5E7EB;
+          background: #FFFFFF;
+          color: #374151;
+          font-size: 0.78rem;
+          font-weight: 600;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          transition: all 0.14s;
+        }
+        .rn-page-btn:hover:not(:disabled) {
+          border-color: #233A84;
+          color: #233A84;
+        }
+        .rn-page-btn.active {
+          background: #233A84;
+          border-color: #233A84;
+          color: #FFFFFF;
+          font-weight: 700;
+        }
+        .rn-page-btn:disabled {
+          opacity: 0.4;
+          cursor: not-allowed;
+        }
       `}</style>
 
       {/* TARJETA 1: CORTE 21-20, INDICADORES Y EXPORTACIÓN */}
@@ -350,13 +546,13 @@ export default function VistaResumenNomina({
               <strong>{totales.colaboradores}</strong> colaboradores
             </span>
             <span className="rn-kpi-pill">
-              <strong>{totales.horasTrabajadas.toLocaleString('es-EC')} h</strong> trabajadas
+              <strong>{totales.diasEvaluados.toLocaleString('es-EC')}</strong> días evaluados
             </span>
             <span className="rn-kpi-pill">
-              <strong>{totales.he50} h</strong> extras al 50 %
+              <strong>{totales.minutosAtraso} min</strong> atraso
             </span>
             <span className="rn-kpi-pill">
-              <strong>{totales.he100} h</strong> extras al 100 %
+              <strong>{totales.horasExtras} h</strong> extras
             </span>
           </div>
 
@@ -376,25 +572,25 @@ export default function VistaResumenNomina({
             <button
               type="button"
               onClick={exportarPDF}
-              disabled={!hayDatos}
+              disabled={!hayDatos || exportando}
               className="rn-btn-outline"
             >
               <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
-              <span>Exportar PDF</span>
+              <span>{exportando ? 'Exportando...' : 'Exportar PDF'}</span>
             </button>
 
             <button
               type="button"
               onClick={exportarExcel}
-              disabled={!hayDatos}
+              disabled={!hayDatos || exportando}
               className="rn-btn-excel"
             >
               <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
-              <span>Exportar Excel</span>
+              <span>{exportando ? 'Exportando...' : 'Exportar Excel'}</span>
             </button>
           </div>
         </div>
@@ -402,19 +598,112 @@ export default function VistaResumenNomina({
 
       {/* TARJETA 2: TABLA CONSOLIDADA Y FILA TOTAL */}
       <section className="bento-card">
-        {hayDatos ? (
+        <div className="rn-table-toolbar">
+          <div className="rn-toolbar-filters">
+            <input
+              type="text"
+              placeholder="Buscar por nombre o cédula..."
+              value={busquedaLocal}
+              onChange={(e) => {
+                setBusquedaLocal(e.target.value);
+                setPaginaActual(1);
+              }}
+              className="rn-search-input"
+            />
+            {areasDisponibles.length > 0 && (
+              <select
+                aria-label="Filtrar por área"
+                value={areaId}
+                onChange={(e) => {
+                  setAreaId(e.target.value);
+                  setPaginaActual(1);
+                }}
+                className="rn-corte-select"
+              >
+                <option value="">Todas las áreas</option>
+                {areasDisponibles.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.nombre}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="rn-toolbar-filters">
+            <label htmlFor="rn-page-size" style={{ fontSize: '0.76rem', fontWeight: 600, color: '#6B7280' }}>
+              Filas por página
+            </label>
+            <select
+              id="rn-page-size"
+              value={filasPorPagina}
+              onChange={(e) => {
+                setFilasPorPagina(Number(e.target.value));
+                setPaginaActual(1);
+              }}
+              className="rn-corte-select"
+            >
+              {[10, 15, 20, 50].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '1rem',
+              padding: '0.75rem 1rem',
+              borderRadius: 12,
+              background: '#FFF1F2',
+              border: '1px solid #FECDD3',
+              color: '#9F1239',
+              fontSize: '0.79rem',
+              fontWeight: 600,
+            }}
+          >
+            {error}
+          </div>
+        )}
+        {cargando ? (
+          <div className="rn-empty-state">
+            <p style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: '#233A84' }}>
+              Cargando consolidado de {corteActual.label}...
+            </p>
+          </div>
+        ) : hayDatos ? (
+          <>
           <div className="rn-table-shell" style={{ overflowX: 'auto' }}>
             <table className="rn-table">
               <thead>
                 <tr>
-                  <th>Colaborador</th>
+                  <th onClick={() => manejarOrden('nombre')} className="rn-th-sort">
+                    Colaborador {ordenCol === 'nombre' ? (ordenDir === 'asc' ? '↑' : '↓') : ''}
+                  </th>
                   {columnasActivas.map((col) => (
-                    <th key={col.id}>{col.label}</th>
+                    <th
+                      key={col.id}
+                      onClick={() => manejarOrden(col.id)}
+                      className="rn-th-sort"
+                      title={
+                        col.id === 'diasEvaluados'
+                          ? 'Días eval.: días calendario dentro del corte 21-20.'
+                          : col.id === 'diasTrabajados'
+                          ? 'Días trab.: asistencia efectiva (Presente, Atraso, Incompleta o Permiso).'
+                          : undefined
+                      }
+                    >
+                      {col.label} {ordenCol === col.id ? (ordenDir === 'asc' ? '↑' : '↓') : ''}
+                    </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {filasFiltradas.map((row) => (
+                {filasPaginadas.map((row) => (
                   <tr key={row.id || row.cedula}>
                     <td style={{ fontWeight: 700, color: '#111827', whiteSpace: 'nowrap' }}>
                       {row.nombre}
@@ -423,34 +712,53 @@ export default function VistaResumenNomina({
                     {columnasActivas.map((col) => {
                       const val = row[col.id] ?? 0;
 
-                      if (col.id === 'cedula') {
+                      if (col.id === 'cedula' || col.id === 'area') {
                         return (
-                          <td key={col.id} style={{ color: '#4B5563' }}>
+                          <td key={col.id} style={{ color: '#4B5563', whiteSpace: 'nowrap' }}>
                             {val}
                           </td>
                         );
                       }
 
-                      if (col.id === 'horasTrabajadas') {
+                      if (col.id === 'diasEvaluados' || col.id === 'diasTrabajados') {
                         return (
-                          <td key={col.id} style={{ fontWeight: 700, color: '#111827' }}>
+                          <td key={col.id} style={{ fontWeight: 700, color: Number(val) === 0 ? '#9CA3AF' : '#111827' }}>
                             {val}
                           </td>
                         );
                       }
 
-                      const esAlerta =
-                        (col.id === 'atrasos' || col.id === 'ausencias') && Number(val) > 0;
+                      const num = Number(val);
+                      if (num === 0) {
+                        return (
+                          <td key={col.id} style={{ color: '#9CA3AF', fontWeight: 500 }}>
+                            0
+                          </td>
+                        );
+                      }
+
+                      const badgeStyle =
+                        col.id === 'ausencias'
+                          ? { background: '#FEE2E2', color: '#B91C1C' }
+                          : col.id === 'minutosAtraso'
+                          ? { background: '#FEF3C7', color: '#B45309' }
+                          : { background: '#DCFCE7', color: '#15803D' };
 
                       return (
-                        <td
-                          key={col.id}
-                          style={{
-                            fontWeight: esAlerta ? 700 : 500,
-                            color: esAlerta ? '#DC2626' : '#374151',
-                          }}
-                        >
-                          {val}
+                        <td key={col.id}>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              padding: '0.2rem 0.6rem',
+                              borderRadius: 999,
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                              background: badgeStyle.background,
+                              color: badgeStyle.color,
+                            }}
+                          >
+                            {col.id === 'horasExtras' ? `${val} h` : col.id === 'minutosAtraso' ? `${val} min` : val}
+                          </span>
                         </td>
                       );
                     })}
@@ -459,16 +767,54 @@ export default function VistaResumenNomina({
 
                 {/* FILA TOTAL */}
                 <tr className="rn-total-row">
-                  <td>TOTAL</td>
+                  <td>TOTAL ({totales.colaboradores})</td>
                   {columnasActivas.map((col) => (
                     <td key={col.id}>
-                      {col.id === 'cedula' ? '' : totales[col.id] ?? 0}
+                      {col.id === 'cedula' || col.id === 'area' ? '' : totales[col.id] ?? 0}
                     </td>
                   ))}
                 </tr>
               </tbody>
             </table>
           </div>
+
+          <div className="rn-pagination-bar">
+            <span style={{ fontSize: '0.78rem', color: '#6B7280', fontWeight: 500 }}>
+              Mostrando <strong>{inicioIdx + 1}–{finIdx}</strong> de <strong>{totalFilas}</strong> colaboradores
+            </span>
+
+            <div className="rn-page-btns">
+              <button
+                type="button"
+                disabled={paginaSegura <= 1}
+                onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
+                className="rn-page-btn"
+              >
+                Anterior
+              </button>
+
+              {Array.from({ length: totalPaginas }, (_, i) => i + 1).map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => setPaginaActual(num)}
+                  className={`rn-page-btn ${paginaSegura === num ? 'active' : ''}`}
+                >
+                  {num}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                disabled={paginaSegura >= totalPaginas}
+                onClick={() => setPaginaActual((p) => Math.min(totalPaginas, p + 1))}
+                className="rn-page-btn"
+              >
+                Siguiente
+              </button>
+            </div>
+          </div>
+          </>
         ) : (
           <div className="rn-empty-state">
             <p style={{ margin: '0 0 0.35rem 0', fontSize: '0.92rem', fontWeight: 700, color: '#233A84' }}>
@@ -575,7 +921,7 @@ export default function VistaResumenNomina({
               }}
             >
               {COLUMNAS_PLANTILLA.map((col) => {
-                const activa = Boolean(columnasVisibles[col.id]);
+                const activa = Boolean(borradorColumnas[col.id]);
                 return (
                   <label
                     key={col.id}
@@ -598,7 +944,7 @@ export default function VistaResumenNomina({
                       type="checkbox"
                       checked={activa}
                       disabled={col.obligatorio}
-                      onChange={() => toggleColumna(col)}
+                      onChange={() => toggleBorradorColumna(col)}
                       style={{ accentColor: '#233A84', width: 15, height: 15 }}
                     />
                   </label>
@@ -626,7 +972,7 @@ export default function VistaResumenNomina({
 
               <button
                 type="button"
-                onClick={() => onCambiarModalColumnas && onCambiarModalColumnas(false)}
+                onClick={aplicarFormato}
                 style={{
                   padding: '0.55rem 1.25rem',
                   borderRadius: 999,

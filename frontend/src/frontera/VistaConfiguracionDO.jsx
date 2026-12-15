@@ -1,38 +1,84 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { peticionApi } from '../api';
 
-const STORAGE_KEY_CFG = 'dcaa_parametros_calculo';
-
-const COLUMNAS_INICIALES = [
-  { id: 'id', label: 'ID', activa: true },
-  { id: 'cedula', label: 'Cédula', activa: true },
-  { id: 'nombre', label: 'Nombre', activa: true },
-  { id: 'area', label: 'Área', activa: true },
-  { id: 'horas_trabajadas', label: 'Horas trabajadas', activa: true },
-  { id: 'horas_extras', label: 'Horas extras por tipo', activa: true },
-  { id: 'atrasos', label: 'Atrasos', activa: false },
-  { id: 'ausencias', label: 'Ausencias', activa: false },
+const COLUMNAS_DISPONIBLES = [
+  { id: 'cedula', label: 'Cédula' },
+  { id: 'nombres', label: 'Nombres' },
+  { id: 'area', label: 'Área' },
+  { id: 'dias_trabajados', label: 'Días trabajados' },
+  { id: 'minutos_atraso', label: 'Minutos de atraso' },
+  { id: 'ausencias', label: 'Ausencias' },
+  { id: 'horas_extras', label: 'Horas extras' },
+  { id: 'id', label: 'ID colaborador' },
 ];
 
-export default function VistaConfiguracionDO() {
-  const [config, setConfig] = useState(() => {
-    try {
-      const guardado = localStorage.getItem(STORAGE_KEY_CFG);
-      if (guardado) return JSON.parse(guardado);
-    } catch {
-      // Ignorar errores de almacenamiento
+function parsearColumnasBackend(cadena = '') {
+  const activasIds = cadena
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const mapa = Object.fromEntries(COLUMNAS_DISPONIBLES.map((c) => [c.id, c]));
+  const resultado = [];
+  const usadas = new Set();
+
+  for (const id of activasIds) {
+    usadas.add(id);
+    resultado.push({
+      id,
+      label: mapa[id]?.label || id,
+      activa: true,
+    });
+  }
+  for (const col of COLUMNAS_DISPONIBLES) {
+    if (!usadas.has(col.id)) {
+      resultado.push({ ...col, activa: false });
     }
-    return {
-      diaDesde: 21,
-      diaHasta: 20,
-      minutosGracia: 5,
-      recargoSuplementaria: 50,
-      recargoExtraordinaria: 100,
-      columnas: COLUMNAS_INICIALES,
-    };
+  }
+  return resultado;
+}
+
+export default function VistaConfiguracionDO() {
+  const [config, setConfig] = useState({
+    diaDesde: 21,
+    diaHasta: 20,
+    minutosGracia: 5,
+    reglaHorasExtras: 'Solo solicitudes Aprobado',
+    recargoSuplementaria: 50,
+    recargoExtraordinaria: 100,
+    columnas: COLUMNAS_DISPONIBLES.map((c) => ({ ...c, activa: c.id !== 'id' })),
   });
 
+  const [cargando, setCargando] = useState(true);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState(null);
   const [dragIndex, setDragIndex] = useState(null);
   const [guardadoOk, setGuardadoOk] = useState(false);
+
+  useEffect(() => {
+    let activo = true;
+    setCargando(true);
+    setError(null);
+    peticionApi('/api/v1/do/configuracion')
+      .then((res) => {
+        if (!activo || !res) return;
+        setConfig((prev) => ({
+          ...prev,
+          minutosGracia: Number(res.toleranciaAtrasoMin ?? prev.minutosGracia),
+          reglaHorasExtras: res.reglaHorasExtras ?? prev.reglaHorasExtras,
+          columnas: parsearColumnasBackend(res.columnasPlantillaNomina || ''),
+        }));
+      })
+      .catch((err) => {
+        if (activo) setError(err.message || 'No se pudo cargar la configuración.');
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+    return () => {
+      activo = false;
+    };
+  }, []);
 
   const toggleColumna = (idx) => {
     setConfig((prev) => ({
@@ -53,10 +99,31 @@ export default function VistaConfiguracionDO() {
     setGuardadoOk(false);
   };
 
-  const guardarCambios = () => {
-    localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(config));
-    setGuardadoOk(true);
-    setTimeout(() => setGuardadoOk(false), 3000);
+  const guardarCambios = async () => {
+    setGuardando(true);
+    setError(null);
+    setGuardadoOk(false);
+    const columnasActivas = config.columnas
+      .filter((c) => c.activa)
+      .map((c) => c.id)
+      .join(',');
+
+    try {
+      await peticionApi('/api/v1/do/configuracion', {
+        method: 'PUT',
+        body: JSON.stringify({
+          toleranciaAtrasoMin: Number(config.minutosGracia),
+          reglaHorasExtras: config.reglaHorasExtras,
+          columnasPlantillaNomina: columnasActivas,
+        }),
+      });
+      setGuardadoOk(true);
+      setTimeout(() => setGuardadoOk(false), 3000);
+    } catch (err) {
+      setError(err.message || 'No se pudo guardar la configuración.');
+    } finally {
+      setGuardando(false);
+    }
   };
 
   const gracia = Number(config.minutosGracia);
@@ -205,23 +272,46 @@ export default function VistaConfiguracionDO() {
             <button
               type="button"
               onClick={guardarCambios}
+              disabled={guardando || cargando}
               style={{
                 padding: '0.58rem 1.25rem',
                 borderRadius: 12,
                 border: 'none',
-                background: '#233A84',
+                background: guardando || cargando ? '#94A3B8' : '#233A84',
                 color: '#FFFFFF',
                 fontSize: '0.8rem',
                 fontWeight: 700,
-                cursor: 'pointer',
+                cursor: guardando || cargando ? 'not-allowed' : 'pointer',
               }}
             >
-              ✓ Guardar cambios
+              {guardando ? 'Guardando...' : '✓ Guardar cambios'}
             </button>
           </div>
         </div>
+        {error && (
+          <div
+            role="alert"
+            style={{
+              marginTop: '0.85rem',
+              padding: '0.65rem 0.9rem',
+              borderRadius: 12,
+              background: '#FFF1F2',
+              border: '1px solid #FECDD3',
+              color: '#9F1239',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+            }}
+          >
+            {error}
+          </div>
+        )}
       </section>
 
+      {cargando ? (
+        <section className="bento-card" style={{ textAlign: 'center', color: '#233A84', fontWeight: 700 }}>
+          Cargando configuración...
+        </section>
+      ) : (
       <div className="cfg-grid">
         {/* COLUMNA IZQUIERDA: CORTE, TOLERANCIA Y RECARGOS */}
         <section className="bento-card" style={{ display: 'flex', flexDirection: 'column', gap: '1.35rem' }}>
@@ -354,11 +444,27 @@ export default function VistaConfiguracionDO() {
 
           <hr style={{ border: 'none', borderTop: '1px solid #F3F4F6', margin: 0 }} />
 
-          {/* Recargos de horas extras */}
+          {/* Recargos y regla de horas extras */}
           <div>
             <h3 style={{ margin: '0 0 0.75rem 0', fontSize: '1rem', fontWeight: 800, color: '#111827' }}>
-              Recargos de horas extras
+              Recargos y regla de horas extras
             </h3>
+
+            <div style={{ marginBottom: '0.85rem' }}>
+              <label className="cfg-label" htmlFor="cfg-regla-he">
+                Regla de contabilización
+              </label>
+              <input
+                id="cfg-regla-he"
+                type="text"
+                value={config.reglaHorasExtras}
+                onChange={(e) => {
+                  setConfig({ ...config, reglaHorasExtras: e.target.value });
+                  setGuardadoOk(false);
+                }}
+                className="cfg-input"
+              />
+            </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
               <div>
@@ -494,6 +600,7 @@ export default function VistaConfiguracionDO() {
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 }

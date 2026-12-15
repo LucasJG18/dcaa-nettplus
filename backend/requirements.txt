@@ -8,3 +8,4 @@ reportlab
 PyJWT
 argon2-cffi
 python-multipart
+reportlab==4.2.5
