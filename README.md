@@ -1,285 +1,257 @@
-DCAA — Dashboard Automatizado de Control de Asistencia y Ausentismos (Nettplus)
+# DCAA — Dashboard Automatizado de Control de Asistencia y Ausentismos (Nettplus)
 
-Sistema web desarrollado para automatizar la consolidación de reportes de Z-BioTime, evaluar la asistencia de colaboradores bajo esquemas de turnos rotativos (incluidas las salidas posteriores a medianoche), generar el resumen de nómina correspondiente al corte 21-20 y proporcionar indicadores de gestión para el área de Desarrollo Organizacional (DO).
+Sistema web para automatizar la consolidación de reportes de **Z-BioTime**, evaluar asistencia bajo turnos rotativos (incluidas salidas posteriores a medianoche), generar el resumen de nómina del corte **21–20** y proveer indicadores de gestión a **Desarrollo Organizacional (DO)**.
 
-1. Stack tecnológico
-Componente	Tecnología
-Backend	FastAPI + SQLAlchemy
-Base de datos	PostgreSQL 16
-Frontend	React 19 + Vite
-Seguridad	Argon2id + JWT + RBAC
-Roles de acceso	RRHH / Contabilidad / DO
-Despliegue	Docker Compose
-2. Arranque rápido
-Requisitos previos
-Docker
-Docker Compose
-Levantar el proyecto
-bash
+---
+
+## 1. Stack tecnológico
+
+| Componente | Tecnología |
+| :--- | :--- |
+| **Backend** | FastAPI + SQLAlchemy |
+| **Base de datos** | PostgreSQL 16 |
+| **Frontend** | React 19 + Vite |
+| **Seguridad** | Argon2id + JWT + RBAC |
+| **Roles** | RRHH / Contabilidad / DO |
+| **Despliegue** | Docker Compose |
+
+---
+
+## 2. Arranque rápido
+
+Requisitos: **Docker** y **Docker Compose**.
+
+```bash
 docker compose up -d --build
+```
 
-Servicios disponibles
-Servicio	URL / Dirección
-Frontend	http://localhost:5173
-API Docs (Swagger)	http://localhost:8000/docs
-PostgreSQL	localhost:5433
-Base de datos	dcaa_nettplus
-3. Usuarios demo
+| Servicio | URL / Dirección |
+| :--- | :--- |
+| **Frontend** | `http://localhost:5173` |
+| **API Docs (Swagger)** | `http://localhost:8000/docs` |
+| **PostgreSQL** | `localhost:5433` |
+| **Base de datos** | `dcaa_nettplus` |
 
-Los usuarios de prueba se generan automáticamente mediante el proceso de seed.
+---
 
-Rol	Correo	Usuario	Contraseña
-RRHH	rrhh@nettplus.ec	rrhh	Nettplus2026*
-Contabilidad	contabilidad@nettplus.ec	contabilidad	Nettplus2026*
-DO	tcordova@nettplus.ec	do_talento	Nettplus2026*
+## 3. Usuarios demo (seed automático)
 
-Nota: Las credenciales anteriores son exclusivamente para ambientes de desarrollo y pruebas. Deben reemplazarse antes de desplegar el sistema en producción.
+| Rol | Correo | Usuario / Contraseña |
+| :--- | :--- | :--- |
+| **RRHH** | `rrhh@nettplus.ec` | `rrhhNettplus2026*` |
+| **Contabilidad** | `contabilidad@nettplus.ec` | `contabilidadNettplus2026*` |
+| **DO** | `tcordova@nettplus.ec` | `do_talentoNettplus2026*` |
 
-4. Estructura del proyecto
-text
+> **Nota:** Credenciales solo para desarrollo/pruebas. Reemplazar antes de producción.
+
+---
+
+## 4. Estructura del proyecto
+
+```text
 DCAA/
-│
 ├── backend/
-│   ├── control/
-│   │   └── Controladores y endpoints (frontera/API)
-│   │
-│   ├── servicios/
-│   │   ├── importador_excel.py
-│   │   └── motor_evaluacion.py
-│   │
-│   └── entidad/
-│       └── tablas.py
-│
+│   ├── control/          # Controladores / endpoints (frontera/API)
+│   ├── servicios/        # ETL y motor de evaluación
+│   ├── entidad/          # Modelos SQLAlchemy
+│   ├── base_datos.py
+│   ├── seguridad.py
+│   ├── main.py
+│   └── requirements.txt
 ├── frontend/
 │   └── src/
-│       └── frontera/
-│           └── 10 vistas Bento
-│
+│       ├── estilos/      # tokens.css (paleta Nettplus)
+│       ├── frontera/     # 10 vistas Bento
+│       ├── api.js
+│       └── App.jsx
 ├── scripts/
 │   └── generar_archivos_prueba.py
-│
-├── docs/
-│   ├── ERS
-│   ├── Resúmenes
-│   └── Auditoría
-│
+├── docs/                 # ERS, resúmenes, auditoría
 ├── docker-compose.yml
 └── README.md
+```
 
-Descripción de los módulos
-Directorio / Archivo	Responsabilidad
-backend/control/	Controladores y gestión de endpoints de la API.
-backend/servicios/	Procesamiento ETL y lógica de negocio.
-backend/servicios/importador_excel.py	Importación y consolidación de archivos Excel.
-backend/servicios/motor_evaluacion.py	Motor de evaluación de asistencia y ausentismos.
-backend/entidad/tablas.py	Definición de modelos y entidades SQLAlchemy.
-frontend/src/frontera/	Interfaz de usuario con 10 vistas Bento.
-scripts/	Herramientas auxiliares y generación de datos de prueba.
-docs/	Documentación técnica, ERS, resúmenes y auditoría.
-5. Datos de prueba
+| Directorio / Archivo | Responsabilidad |
+| :--- | :--- |
+| `backend/control/` | Endpoints de la API por módulo |
+| `backend/servicios/importador_excel.py` | Importación y consolidación de Excel Z-BioTime |
+| `backend/servicios/motor_evaluacion.py` | Evaluación de asistencia, atrasos, ausencias y HE |
+| `backend/entidad/tablas.py` | Entidades y restricciones SQLAlchemy |
+| `frontend/src/frontera/` | 10 vistas (RRHH, Contabilidad, DO) |
+| `scripts/` | Generación de escenarios de prueba |
+| `docs/` | Documentación técnica y auditoría |
 
-El proyecto incluye un generador de archivos Excel para probar distintos escenarios de importación y evaluación.
+---
 
-Ejecutar el generador
-bash
+## 5. Datos de prueba
+
+```bash
 python scripts/generar_archivos_prueba.py
+```
 
+Genera `archivos_pruebas/` con **4 escenarios**:
 
-El script crea automáticamente el directorio archivos_pruebas/ con cuatro escenarios:
+| Escenario | Descripción |
+| :--- | :--- |
+| **Limpio** | Información estructurada y sin inconsistencias |
+| **Sucio** | Datos con errores e inconsistencias |
+| **Inválidos** | Registros no válidos (columnas faltantes, vacíos, `.txt`) |
+| **Incompleto** | Faltan tipos de reportes |
 
-Escenario	Descripción
-Limpio	Información estructurada y sin inconsistencias.
-Sucio	Información con errores e inconsistencias de datos.
-Inválidos	Registros con información no válida.
-Incompleto	Registros con campos o datos faltantes.
+`archivos_pruebas/` está en `.gitignore` y no se versiona.
 
-Nota: El directorio archivos_pruebas/ está ignorado por Git y no se incluye en el control de versiones.
+---
 
-6. Reglas de negocio implementadas
-6.1. Corte de nómina
+## 6. Reglas de negocio implementadas
 
-El sistema utiliza un período de nómina comprendido entre el día 21 del mes anterior y el día 20 del mes actual.
+### 6.1 Corte de nómina
+Del día **21** del mes anterior al día **20** del mes actual.
 
-Ejemplo:
+### 6.2 Turnos rotativos y salidas post-medianoche
+- Una salida después de `00:00` pertenece a la jornada del día anterior.
+- Se evalúa contra el turno vigente del colaborador.
+- Se soportan turnos que cruzan medianoche (`cruzaMedianoche`).
 
-Inicio del corte: 21 de noviembre.
-Fin del corte: 20 de diciembre.
-Período evaluado: 21/11 al 20/12.
-6.2. Turnos rotativos y salidas post-medianoche
+### 6.3 Solicitudes
 
-Las jornadas laborales pueden extenderse más allá de las 00:00.
+| Estado | Tratamiento |
+| :--- | :--- |
+| **Aprobado** | Afecta cálculos |
+| **Pendiente** | Genera alerta, no afecta cálculos |
+| **Rechazado** | Se omite |
+| **Revocar** | Se omite |
 
-El sistema aplica las siguientes reglas:
+### 6.4 Horas extras (HE)
 
-Una salida registrada después de medianoche pertenece a la jornada laboral del día anterior.
-La evaluación considera el turno asignado al colaborador.
-Se contemplan horarios rotativos y jornadas que cruzan de un día a otro.
-6.3. Gestión de solicitudes
+```text
+HE_finales = min(HE_aprobadas_solicitadas, HE_marcadas_despues_del_turno)
+```
 
-Únicamente las solicitudes con estado Aprobado afectan los cálculos de asistencia.
+### 6.5 Colaboradores sin turno
+Estado `SinTurno` (no `Ausente`), salvo vacaciones, permiso o feriado.
 
-Estado	Tratamiento
-Aprobado	Afecta los cálculos de asistencia.
-Pendiente	Genera alertas, sin afectar los cálculos.
-Rechazado	Se omite de los cálculos.
-Revocar	Se omite de los cálculos.
-6.4. Horas extras (HE)
+### 6.6 Feriados
+Tabla `feriados` con CRUD desde DO. Si no hay turno/marcas/vacaciones/permisos, el estado es `Feriado`.
 
-Las horas extras aprobadas se calculan considerando las horas efectivamente marcadas después del turno.
+### 6.7 Altas de nuevos colaboradores
+Colaboradores detectados en Excel sin registro formal quedan `PendienteAlta` hasta Alta formal en DO (excluidos de *headcount* y rotación).
 
-La regla aplicada es:
+---
 
-python
-HE_aprobadas = min(
-    HE_aprobadas_solicitadas,
-    HE_marcadas_despues_del_turno
-)
+## 7. Endpoints principales
 
+### 7.1 Autenticación
 
-De esta manera, el sistema evita reconocer horas extras aprobadas que no tengan respaldo en las marcaciones de asistencia.
+| Método | Endpoint | Descripción |
+| :--- | :--- | :--- |
+| `POST` | `/api/auth/login` | Login y JWT |
 
-6.5. Colaboradores sin turno asignado
+### 7.2 Importación y evaluación
 
-Cuando un colaborador no tiene un turno asignado, su estado de evaluación será:
+| Método | Endpoint | Descripción |
+| :--- | :--- | :--- |
+| `POST` | `/api/v1/imports/preview` | Previsualización de Excel |
+| `POST` | `/api/v1/imports/confirm` | Confirmación e importación atómica |
+| `POST` | `/api/v1/imports/reevaluar` | Reevaluación por rango de fechas |
 
-SinTurno
+### 7.3 Dashboard y alertas (RRHH)
 
-No se clasificará automáticamente como Ausente.
+| Método | Endpoint | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/dashboard/diario` | KPIs y detalle diario |
+| `GET` | `/api/v1/dashboard/detalle/{cedula}` | Detalle y explicabilidad por colaborador |
+| `GET` | `/api/v1/alerts` | Alertas operativas |
 
-Se consideran las excepciones correspondientes a:
+### 7.4 Nómina
 
-Vacaciones.
-Permisos.
-Feriados.
-6.6. Gestión de feriados
+| Método | Endpoint | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/nomina/resumen` | Resumen corte 21–20 |
+| `GET` | `/api/v1/nomina/export` | Exportación `.xlsx` / `.pdf` auditada |
 
-Los feriados se administran mediante una tabla específica denominada feriados.
+### 7.5 Desarrollo Organizacional (DO)
 
-Características:
+| Método | Endpoint | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/do/indicadores` | KPIs por corte/área |
+| `GET/POST` | `/api/v1/do/movimientos` | Altas y bajas |
+| `POST` | `/api/v1/do/movimientos/import` | Importación histórica `.xlsx`/`.csv` |
+| `GET/POST/PUT` | `/api/v1/do/usuarios` | Gestión de usuarios |
+| `GET/PUT` | `/api/v1/do/configuracion` | Tolerancia, regla HE, plantilla |
+| `GET/POST/DELETE` | `/api/v1/do/feriados` | Gestión de feriados |
 
-Registro de feriados.
-Consulta de feriados.
-Actualización de información.
-Eliminación de registros.
-Administración mediante el módulo de Desarrollo Organizacional (DO).
-6.7. Alta de nuevos colaboradores
+### 7.6 Plantillas
 
-Los colaboradores detectados en los archivos importados que todavía no cuentan con un registro formal quedan identificados con el estado:
+| Método | Endpoint | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/templates/turnos` | Plantilla Excel de turnos |
+| `GET` | `/api/v1/templates/vacaciones` | Plantilla Excel de vacaciones |
 
-PendienteAlta
+Métodos y parámetros adicionales disponibles en Swagger: `http://localhost:8000/docs`.
 
-Su incorporación definitiva requiere el proceso de Alta formal, gestionado desde el módulo de Desarrollo Organizacional.
+---
 
-7. Endpoints principales de la API
-7.1. Autenticación
-Método	Endpoint	Descripción
-POST	/api/auth/login	Autenticación de usuarios y generación de JWT.
-7.2. Importación y evaluación
-Método	Endpoint	Descripción
-POST	/api/v1/imports/preview	Previsualización de archivos importados.
-POST	/api/v1/imports/confirm	Confirmación de la importación.
-POST	/api/v1/imports/reevaluar	Reevaluación de registros importados.
-7.3. Dashboard y alertas
-Método	Endpoint	Descripción
-GET	/api/v1/dashboard/diario	Consulta del dashboard diario de asistencia.
-GET	/api/v1/dashboard/detalle/{cedula}	Consulta detallada de asistencia por colaborador.
-GET	/api/v1/alerts	Consulta de alertas del sistema.
-7.4. Nómina
-Método	Endpoint	Descripción
-GET	/api/v1/nomina/resumen	Generación del resumen de nómina del corte.
-GET	/api/v1/nomina/export	Exportación de información de nómina.
-7.5. Desarrollo Organizacional (DO)
-Método	Endpoint	Descripción
-GET	/api/v1/do/indicadores	Consulta de indicadores de gestión.
-GET	/api/v1/do/movimientos	Consulta de movimientos de colaboradores.
-GET	/api/v1/do/usuarios	Gestión y consulta de usuarios.
-GET	/api/v1/do/configuracion	Consulta de configuración del sistema.
-GET	/api/v1/do/feriados	Gestión y consulta de feriados.
-7.6. Plantillas
-Método	Endpoint	Descripción
-GET	/api/v1/templates/turnos	Descarga o consulta de plantilla de turnos.
-GET	/api/v1/templates/vacaciones	Descarga o consulta de plantilla de vacaciones.
+## 8. Seguridad y control de acceso
 
-Nota: Los endpoints se presentan conforme a la estructura funcional documentada. Los métodos HTTP adicionales para operaciones CRUD pueden consultarse en Swagger.
+- **Argon2id** para hash de contraseñas.
+- **JWT** con expiración (30 min), `sub`/`rol`/`exp`/`jti`/`sid`.
+- Bloqueo **HTTP 423** tras 5 intentos fallidos (15 min).
+- Inactividad de 15 min → cierre de sesión.
+- **RBAC** por endpoint.
 
-8. Seguridad y control de acceso
+| Rol | Acceso funcional |
+| :--- | :--- |
+| **RRHH** | Importación, dashboard diario, detalle, historial |
+| **Contabilidad** | Resumen de nómina, exportación |
+| **DO** | Indicadores, altas/bajas, usuarios, configuración, feriados |
 
-El sistema implementa mecanismos de seguridad para proteger la información de asistencia y nómina.
+---
 
-Tecnologías
-Argon2id: Hash seguro de contraseñas.
-JWT: Autenticación mediante tokens.
-RBAC: Control de acceso basado en roles.
-Roles del sistema
-Rol	Área	Acceso funcional
-RRHH	Recursos Humanos	Importación, asistencia y gestión operativa.
-Contabilidad	Contabilidad	Consulta y procesamiento de información de nómina.
-DO	Desarrollo Organizacional	Indicadores, movimientos, usuarios, configuración y feriados.
+## 9. Documentación técnica
 
-Los permisos específicos se administran mediante el modelo de control de acceso del backend.
+En `docs/`:
+- ERS / resúmenes técnicos / auditoría.
 
-9. Documentación técnica
+---
 
-La documentación complementaria se encuentra en el directorio:
+## 10. Ejecución y verificación
 
-text
-docs/
-
-
-Incluye:
-
-ERS (Especificación de Requisitos de Software).
-Resúmenes técnicos y funcionales.
-Documentación de auditoría.
-10. Ejecución y verificación
-
-Para iniciar el sistema desde cero:
-
-bash
-# 1. Levantar los contenedores
+```bash
 docker compose up -d --build
-
-# 2. Verificar los contenedores activos
 docker compose ps
-
-# 3. Consultar los logs
 docker compose logs -f
+```
 
-# 4. Acceder a la documentación de la API
-# http://localhost:8000/docs
+- **API Docs:** `http://localhost:8000/docs`
+- **Frontend:** `http://localhost:5173`
 
-# 5. Acceder al frontend
-# http://localhost:5173
+Detener:
 
-
-Para detener los servicios:
-
-bash
+```bash
 docker compose down
+```
 
+Detener y borrar volúmenes (⚠️ elimina datos de PostgreSQL):
 
-Para detener los servicios y eliminar también los volúmenes:
-
-bash
+```bash
 docker compose down -v
+```
 
+---
 
-Advertencia: El último comando elimina los volúmenes asociados y puede provocar la pérdida de los datos almacenados en PostgreSQL.
+## 11. Objetivo del sistema
 
-11. Objetivo del sistema
+Centralizar y automatizar el control de asistencia y ausentismos de **Nettplus**:
 
-El DCAA busca centralizar y automatizar el control de asistencia y ausentismos de Nettplus, reduciendo el procesamiento manual de reportes y mejorando la confiabilidad de los datos utilizados para nómina y gestión organizacional.
+- Consolidar reportes de Z-BioTime.
+- Evaluar asistencia bajo turnos rotativos.
+- Gestionar jornadas que cruzan medianoche.
+- Aplicar reglas de permisos, vacaciones, feriados y HE.
+- Generar resúmenes confiables del corte 21–20.
+- Proveer indicadores de gestión a DO.
+- Garantizar trazabilidad, seguridad y RBAC.
 
-Sus principales objetivos son:
+---
 
-Automatizar la consolidación de reportes de Z-BioTime.
-Estandarizar la evaluación de asistencia bajo turnos rotativos.
-Gestionar correctamente las jornadas que cruzan la medianoche.
-Aplicar reglas de negocio para permisos, vacaciones, feriados y horas extras.
-Generar resúmenes confiables para el corte de nómina 21-20.
-Proporcionar indicadores de gestión para Desarrollo Organizacional.
-Garantizar trazabilidad, seguridad y control de acceso a la información.
-
-DCAA — Nettplus
-
-Dashboard Automatizado de Control de Asistencia y Ausentismos.
+**DCAA — Nettplus**  
+*Dashboard Automatizado de Control de Asistencia y Ausentismos.*
