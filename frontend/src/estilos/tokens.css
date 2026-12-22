@@ -1,25 +1,64 @@
 :root {
-  --color-primario: #0056b3;
-  --color-secundario: #00a859;
-  --color-fondo: #f4f7fa;
-  --color-superficie: #ffffff;
-  --color-texto: #1e293b;
-  --color-texto-suave: #64748b;
-  --color-alerta: #f59e0b;
-  --color-error: #dc2626;
-  --fuente-principal: 'Inter', system-ui, -apple-system, sans-serif;
-  --radio-borde: 8px;
+  /* Paleta Oficial Nettplus (Manual de Cromática) */
+  --color-primario: #243385;
+  --color-primario-oscuro: #243385;
+  --color-acento: #73BE42;
+  --color-acento-hover: #5F9F36;
+  --color-amarillo: #FDEA18;
+
+  /* Degradado permitido: 330° */
+  --gradiente-nettplus: linear-gradient(330deg, #243385 0%, #73BE42 100%);
+
+  /* Superficies y Texto */
+  --color-fondo: #F5F7FB;
+  --color-superficie: #FFFFFF;
+  --color-borde: #E2E8F0;
+  --color-texto: #0F172A;
+  --color-texto-suave: #64748B;
+
+  /* Tipografía y Radios */
+  --font-sans: 'Proxima Nova', 'Branden', 'Pulse', 'Inter', system-ui, sans-serif;
+  --radius-md: 10px;
+  --radius-lg: 14px;
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-body {
-  font-family: var(--fuente-principal);
-  background: var(--color-fondo);
+html, body, #root {
+  font-family: var(--font-sans);
   color: var(--color-texto);
-  min-width: 1366px;
+  background: var(--color-fondo);
+  font-variant-numeric: tabular-nums;
+}
+
+table {
+  font-variant-numeric: tabular-nums;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: #FFFFFF;
+}
+
+table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #F8FAFC;
+  text-align: left;
+  height: 40px;
+}
+
+table th:last-child,
+table td:last-child {
+  text-align: right;
+}
+
+table td {
+  height: 42px;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+table tbody tr:hover {
+  background: #F8FAFC;
 }

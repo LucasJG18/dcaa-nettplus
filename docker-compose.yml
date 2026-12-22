@@ -8,23 +8,46 @@ services:
       POSTGRES_PASSWORD: nettplus_secret_2026
       POSTGRES_DB: dcaa_nettplus
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nettplus_admin -d dcaa_nettplus"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   backend:
     build: ./backend
     container_name: dcaa_backend
     restart: always
+    working_dir: /app
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     environment:
       DATABASE_URL: postgresql+psycopg://nettplus_admin:nettplus_secret_2026@db:5432/dcaa_nettplus
       JWT_SECRET: clave_secreta_dcaa_nettplus_2026
+      PYTHONPATH: /app
     ports:
       - "8000:8000"
     volumes:
-      - ./backend:/app
+      - ./backend:/app:z
+
+  frontend:
+    image: node:20-alpine
+    container_name: dcaa_frontend
+    working_dir: /app
+    depends_on:
+      - backend
+    environment:
+      VITE_API_URL: http://localhost:8000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app:z
+      - /app/node_modules
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
 
 volumes:
   postgres_data:

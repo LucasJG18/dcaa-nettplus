@@ -1,16 +1,23 @@
-# Python / Backend
-__pycache__/
-*.py[cod]
+# Entornos y dependencias
 .venv/
-venv/
-.env
-
-# React / Vite / Frontend
+backend/.venv/
 node_modules/
-dist/
-.vite/
+frontend/node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend/dist/
+frontend/.vite/
 
-# Archivos temporales y pruebas locales
+# Datos locales de demo / pruebas (no subir a Git)
+archivos/
+archivos_pruebas/
 *.xlsx
-*.pdf
-.DS_Store
+*.xls
+*.csv
+
+# Temporales / reportes sueltos
+smoke_test.sh
+#file: backend
+*.log
+.env
