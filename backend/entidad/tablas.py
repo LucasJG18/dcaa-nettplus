@@ -1,8 +1,14 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from sqlalchemy import (
     Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text, Time, UniqueConstraint
 )
 from base_datos import Base
+
+
+def ahora_ec():
+    return datetime.now(ZoneInfo("America/Guayaquil")).replace(tzinfo=None)
+
 
 class Usuario(Base):
     __tablename__ = "usuarios"
@@ -18,8 +24,8 @@ class Sesion(Base):
     __tablename__ = "sesiones"
     idSesion = Column(String(64), primary_key=True)
     idUsuario = Column(Integer, ForeignKey("usuarios.idUsuario"), nullable=False)
-    fechaInicio = Column(DateTime, default=datetime.utcnow, nullable=False)
-    ultimaActividad = Column(DateTime, default=datetime.utcnow, nullable=False)
+    fechaInicio = Column(DateTime, default=ahora_ec, nullable=False)
+    ultimaActividad = Column(DateTime, default=ahora_ec, nullable=False)
     activa = Column(Boolean, default=True, nullable=False)
 
 class Area(Base):
@@ -44,7 +50,7 @@ class CargaArchivo(Base):
     idCarga = Column(Integer, primary_key=True, index=True)
     tipoReporte = Column(String(50), nullable=False)
     nombreArchivo = Column(String(200), nullable=False)
-    fechaHoraCarga = Column(DateTime, default=datetime.utcnow, nullable=False)
+    fechaHoraCarga = Column(DateTime, default=ahora_ec, nullable=False)
     registrosProcesados = Column(Integer, default=0, nullable=False)
     estadoCarga = Column(String(30), default="Exitoso", nullable=False)
 
@@ -104,3 +110,21 @@ class ConfiguracionReglas(Base):
     toleranciaAtrasoMin = Column(Integer, default=5, nullable=False)
     reglaHorasExtras = Column(String(100), default="Solo solicitudes Aprobado", nullable=False)
     columnasPlantillaNomina = Column(Text, default="cedula,nombres,area,dias_trabajados,minutos_atraso,ausencias,horas_extras", nullable=False)
+
+class Feriado(Base):
+    __tablename__ = "feriados"
+    idFeriado = Column(Integer, primary_key=True, index=True)
+    fecha = Column(Date, unique=True, nullable=False, index=True)
+    descripcion = Column(String(150), nullable=False)
+
+class ConsolidadoHorasMensual(Base):
+    __tablename__ = "consolidado_horas_mensual"
+    idConsolidado = Column(Integer, primary_key=True, index=True)
+    idColaborador = Column(Integer, ForeignKey("colaboradores.idColaborador"), nullable=False)
+    periodo = Column(String(7), nullable=False, index=True)  # YYYY-MM
+    horasSuplementarias = Column(Float, default=0.0, nullable=False)
+    horasExtras = Column(Float, default=0.0, nullable=False)
+    horasNocturnas = Column(Float, default=0.0, nullable=False)
+    observacion = Column(Text, nullable=True)
+    fechaCarga = Column(DateTime, default=ahora_ec, nullable=False)
+    __table_args__ = (UniqueConstraint("idColaborador", "periodo", name="uq_consolidado_colab_periodo"),)

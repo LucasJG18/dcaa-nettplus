@@ -1,6 +1,7 @@
 # Python / Backend
 __pycache__/
 *.py[cod]
+*.pyc
 .venv/
 venv/
 .env
@@ -10,13 +11,14 @@ node_modules/
 dist/
 .vite/
 
-# Archivos temporales y pruebas locales
+# Archivos temporales, muestras y pruebas locales
 *.xlsx
 *.pdf
-.DS_Store
-
-muestras/
-*.xlsx
 *.zip
-.env
-.venv/
+.DS_Store
+muestras/
+archivos/
+archivos_pruebas/
+#file: backend
+REPORTE_*.md
+smoke_test.sh

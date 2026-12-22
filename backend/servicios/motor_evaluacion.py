@@ -5,7 +5,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from entidad.tablas import (
-    Colaborador, ConfiguracionReglas, Marcacion,
+    Colaborador, ConfiguracionReglas, Feriado, Marcacion,
     RegistroAsistenciaEvaluada, SolicitudNovedad, TurnoAsignado,
 )
 
@@ -106,9 +106,17 @@ def evaluar_rango(db: Session, desde: date, hasta: date, commit: bool = True) ->
     ):
         evaluaciones[(evaluacion.idColaborador, evaluacion.fecha)] = evaluacion
 
+    feriados = {
+        f[0]
+        for f in db.query(Feriado.fecha)
+        .filter(Feriado.fecha >= desde, Feriado.fecha <= hasta)
+        .all()
+    }
+
     procesados = 0
     sin_turno = 0
     incompletas = 0
+    feriados_cnt = 0
 
     for col in colaboradores:
         fecha = desde
@@ -121,6 +129,10 @@ def evaluar_rango(db: Session, desde: date, hasta: date, commit: bool = True) ->
             perm = next((s for s in sols if s.tipoNovedad == "Permiso" and _cubre(s, fecha)), None)
             he_list = [s for s in sols if s.tipoNovedad == "HoraExtra" and _cubre(s, fecha)]
             aprobadas = round(sum(s.horas for s in he_list), 2)
+            tiene_marc = marc is not None and (marc.horaEntradaReal is not None or marc.horaSalidaReal is not None)
+            marc_incompleta = bool(
+                tiene_marc and (marc.esIncompleta or marc.horaEntradaReal is None or marc.horaSalidaReal is None)
+            )
 
             estado = "Presente"
             minutos_atraso = 0
@@ -130,10 +142,27 @@ def evaluar_rango(db: Session, desde: date, hasta: date, commit: bool = True) ->
             elif perm:
                 estado = "Permiso"
             elif turno is None:
-                estado = "SinTurno"
-                sin_turno += 1
-            elif marc is not None and (marc.horaEntradaReal is not None or marc.horaSalidaReal is not None):
-                if marc.esIncompleta or marc.horaEntradaReal is None or marc.horaSalidaReal is None:
+                if tiene_marc:
+                    if marc_incompleta:
+                        estado = "Incompleta"
+                        incompletas += 1
+                    else:
+                        estado = "SinTurno"
+                        sin_turno += 1
+                elif fecha in feriados:
+                    estado = "Feriado"
+                    feriados_cnt += 1
+                else:
+                    estado = "SinTurno"
+                    sin_turno += 1
+            else:
+                if not tiene_marc:
+                    if fecha in feriados:
+                        estado = "Feriado"
+                        feriados_cnt += 1
+                    else:
+                        estado = "Ausente"
+                elif marc_incompleta:
                     estado = "Incompleta"
                     incompletas += 1
                 else:
@@ -143,21 +172,23 @@ def evaluar_rango(db: Session, desde: date, hasta: date, commit: bool = True) ->
                         minutos_atraso = diff
                     else:
                         estado = "Presente"
-            else:
-                estado = "Ausente"
 
             horas_marcadas = 0.0
-            if turno is not None and marc is not None and marc.horaSalidaReal is not None:
-                salida_teorica = datetime.combine(
-                    fecha + timedelta(days=1) if turno.cruzaMedianoche else fecha,
-                    turno.horaSalida,
-                )
-                salida_real = datetime.combine(
-                    fecha + timedelta(days=1) if turno.cruzaMedianoche else fecha,
-                    marc.horaSalidaReal,
-                )
-                if salida_real > salida_teorica:
-                    horas_marcadas = round((salida_real - salida_teorica).total_seconds() / 3600, 2)
+            if marc is not None and marc.horaEntradaReal is not None and marc.horaSalidaReal is not None:
+                entrada_dt = datetime.combine(fecha, marc.horaEntradaReal)
+                salida_dt = datetime.combine(fecha, marc.horaSalidaReal)
+                if salida_dt <= entrada_dt:
+                    salida_dt += timedelta(days=1)
+                if turno is not None:
+                    cruza = bool(turno.cruzaMedianoche or (turno.horaSalida <= turno.horaEntrada))
+                    fin_turno = datetime.combine(
+                        fecha + timedelta(days=1) if cruza else fecha,
+                        turno.horaSalida,
+                    )
+                    if salida_dt > fin_turno:
+                        horas_marcadas = (salida_dt - fin_turno).total_seconds() / 3600
+                else:
+                    horas_marcadas = (salida_dt - entrada_dt).total_seconds() / 3600
 
             horas_extra = (
                 round(min(aprobadas, horas_marcadas), 2)
@@ -185,4 +216,9 @@ def evaluar_rango(db: Session, desde: date, hasta: date, commit: bool = True) ->
 
     if commit:
         db.commit()
-    return {"procesados": procesados, "sinTurno": sin_turno, "incompletas": incompletas}
+    return {
+        "procesados": procesados,
+        "sinTurno": sin_turno,
+        "incompletas": incompletas,
+        "feriados": feriados_cnt,
+    }

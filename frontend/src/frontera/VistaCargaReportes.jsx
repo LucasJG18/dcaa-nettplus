@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { peticionApi } from '../api';
+import { peticionApi, descargarBlobApi } from '../api';
 
 const SLOTS_REPORTE = [
   {
@@ -713,6 +713,51 @@ export default function VistaCargaReportes({ onCargaCompletada, onIrADashboard }
           <span style={{ fontSize: '0.75rem', color: '#6B7280', fontWeight: 500 }}>
             Formatos permitidos: <strong>.xlsx</strong>, <strong>.xls</strong>
           </span>
+        </div>
+
+        {/* PLANTILLAS DESCARGABLES Y AYUDA */}
+        <div
+          style={{
+            marginTop: '1rem',
+            paddingTop: '0.9rem',
+            borderTop: '1px solid #F3F4F6',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.65rem',
+          }}
+        >
+          <div style={{ fontSize: '0.73rem', color: '#6B7280', lineHeight: 1.45 }}>
+            <strong>Turnos:</strong> ID del Empleado, Nombres, Fecha, CodigoTurno, HoraEntrada, HoraSalida, CruzaMedianoche, EsCambioAprobado.{' '}
+            <strong>Vacaciones:</strong> ID del Empleado, Nombres, Departamento, Hora Entrada, Hora Salida, Motivo de Aprobación, Código de pago, Estado de aprobación.
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={() =>
+                descargarBlobApi('/api/v1/templates/turnos', 'plantilla_turnos.xlsx').catch((err) =>
+                  setMensajeError(err.message || 'No se pudo descargar la plantilla de Turnos.')
+                )
+              }
+              className="cr-btn-secondary"
+              style={{ padding: '0.45rem 0.9rem', fontSize: '0.75rem' }}
+            >
+              ↓ Descargar plantilla de Turnos
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                descargarBlobApi('/api/v1/templates/vacaciones', 'plantilla_vacaciones.xlsx').catch((err) =>
+                  setMensajeError(err.message || 'No se pudo descargar la plantilla de Vacaciones.')
+                )
+              }
+              className="cr-btn-secondary"
+              style={{ padding: '0.45rem 0.9rem', fontSize: '0.75rem' }}
+            >
+              ↓ Descargar plantilla de Vacaciones
+            </button>
+          </div>
         </div>
       </section>
 

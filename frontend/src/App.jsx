@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { peticionApi } from './api';
 import './estilos/tokens.css';
 import VistaLogin from './frontera/VistaLogin';
 import VistaDashboardDiario from './frontera/VistaDashboardDiario';
@@ -131,8 +132,57 @@ export default function App() {
   const [vistaActiva, setVistaActiva] = useState(null);
   const [busquedaGlobal, setBusquedaGlobal] = useState('');
   const [ultimaCarga, setUltimaCarga] = useState(null);
+  const [errorUltimaCarga, setErrorUltimaCarga] = useState(null);
   const [historialCargas, setHistorialCargas] = useState([]);
   const [modalColumnasNomina, setModalColumnasNomina] = useState(false);
+
+  useEffect(() => {
+    let activo = true;
+
+    if (!sesion) {
+      return;
+    }
+
+    peticionApi('/api/v1/cargas/historial')
+      .then((cargas) => {
+        if (!Array.isArray(cargas)) {
+          throw new TypeError('La respuesta del historial de cargas no es válida.');
+        }
+        const ultima = cargas[0];
+        let fechaFormateada = null;
+        if (ultima?.fecha) {
+          const fecha = new Date(`${ultima.fecha}-05:00`);
+          if (Number.isNaN(fecha.getTime())) {
+            throw new TypeError('La fecha de la última carga no es válida.');
+          }
+          fechaFormateada = fecha.toLocaleString('es-EC', {
+            timeZone: 'America/Guayaquil',
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+        }
+        if (activo) {
+          setHistorialCargas(cargas);
+          setUltimaCarga(fechaFormateada);
+          setErrorUltimaCarga(null);
+        }
+      })
+      .catch((error) => {
+        console.error('No se pudo cargar el historial de cargas:', error);
+        if (activo) {
+          setHistorialCargas([]);
+          setUltimaCarga(null);
+          setErrorUltimaCarga(error.message || 'Error al cargar el historial.');
+        }
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [sesion]);
 
   const ahora = new Date();
   const corteInicia =
@@ -157,6 +207,7 @@ export default function App() {
 
   function manejarCargaCompletada(nuevoLote) {
     setUltimaCarga(nuevoLote.fechaHora);
+    setErrorUltimaCarga(null);
     setHistorialCargas((prev) => [
       {
         ...nuevoLote,
@@ -171,6 +222,9 @@ export default function App() {
     setSesion(null);
     setVistaActiva(null);
     setBusquedaGlobal('');
+    setUltimaCarga(null);
+    setErrorUltimaCarga(null);
+    setHistorialCargas([]);
   }
 
   if (!sesion) {
@@ -585,7 +639,9 @@ export default function App() {
             Cierre en {diasRestantes} {diasRestantes === 1 ? 'día' : 'días'}
           </span>
           <span style={{ color: '#64748B' }}>
-            Última carga: {ultimaCarga || 'Sin carga registrada'}
+            {errorUltimaCarga
+              ? 'Última carga: no disponible'
+              : `Última carga: ${ultimaCarga || 'Sin carga registrada'}`}
           </span>
         </div>
         <header className="bento-header">
@@ -630,11 +686,21 @@ export default function App() {
                   width: 8,
                   height: 8,
                   borderRadius: '50%',
-                  background: ultimaCarga ? '#73B542' : '#FDEA18',
-                  boxShadow: ultimaCarga ? 'none' : '0 0 0 2px rgba(234, 179, 8, 0.25)',
+                  background: errorUltimaCarga ? '#DC2626' : ultimaCarga ? '#73B542' : '#FDEA18',
+                  boxShadow: errorUltimaCarga
+                    ? '0 0 0 2px rgba(220, 38, 38, 0.2)'
+                    : ultimaCarga
+                    ? 'none'
+                    : '0 0 0 2px rgba(234, 179, 8, 0.25)',
                 }}
               />
-              <span>{ultimaCarga ? `Última carga: ${ultimaCarga}` : 'Sin carga activa'}</span>
+              <span>
+                {errorUltimaCarga
+                  ? 'Error al consultar cargas'
+                  : ultimaCarga
+                  ? `Última carga: ${ultimaCarga}`
+                  : 'Sin carga activa'}
+              </span>
             </div>
 
             {sesion.rol === 'RRHH' && idVistaActual !== 'carga_reportes' && (

@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from base_datos import obtener_db
 from entidad.tablas import (
-    CargaArchivo, Colaborador, Marcacion, RegistroAsistenciaEvaluada,
-    SolicitudNovedad, TurnoAsignado,
+    CargaArchivo, Colaborador, ConfiguracionReglas, Feriado, Marcacion,
+    RegistroAsistenciaEvaluada, SolicitudNovedad, TurnoAsignado,
 )
 from seguridad import exigir_rol
 
@@ -125,6 +125,7 @@ def dashboard_diario(
         "permisos": sum(1 for r, _ in filas if r.estadoAsistencia == "Permiso"),
         "incompletas": sum(1 for r, _ in filas if r.estadoAsistencia == "Incompleta"),
         "sinTurno": sum(1 for r, _ in filas if r.estadoAsistencia == "SinTurno"),
+        "feriados": sum(1 for r, _ in filas if r.estadoAsistencia == "Feriado"),
         "horasExtras": round(sum(r.horasExtrasAprobadas for r, _ in filas), 2),
     }
     ultima = db.query(func.max(CargaArchivo.fechaHoraCarga)).scalar()
@@ -179,9 +180,17 @@ def detalle_colaborador(
                 SolicitudNovedad.fechaFin >= f)
         .all()
     )
+    cfg = db.query(ConfiguracionReglas).first()
+    tolerancia = cfg.toleranciaAtrasoMin if cfg else 5
+    feriado = db.query(Feriado).filter(Feriado.fecha == f).first()
     return {
         "colaborador": {"cedula": col.cedula, "nombres": col.nombresCompletos, "estado": col.estadoRegistro},
         "fecha": str(f),
+        "toleranciaAtrasoMin": tolerancia,
+        "feriado": {
+            "esFeriado": feriado is not None,
+            "descripcion": feriado.descripcion if feriado else None,
+        },
         "turno": ({
             "codigo": turno.codigoTurno,
             "entrada": str(turno.horaEntrada),
@@ -197,6 +206,7 @@ def detalle_colaborador(
             "estado": reg.estadoAsistencia,
             "minutosAtraso": reg.minutosAtraso,
             "horasExtras": reg.horasExtrasAprobadas,
+            "toleranciaAtrasoMin": tolerancia,
         } if reg else None),
         "solicitudes": [
             {"tipo": s.tipoNovedad, "estado": s.estadoAprobacion, "horas": s.horas}

@@ -1,4 +1,5 @@
 # backend/control/importacion_ctrl.py
+import logging
 from datetime import timedelta
 from typing import Optional
 
@@ -7,13 +8,15 @@ from sqlalchemy.orm import Session
 
 from base_datos import obtener_db
 from entidad.tablas import (
-    Area, CargaArchivo, Colaborador, Marcacion, SolicitudNovedad,
+    Area, CargaArchivo, Colaborador, ConsolidadoHorasMensual,
+    Marcacion, SolicitudNovedad, TurnoAsignado,
 )
 from seguridad import exigir_rol
 from servicios.importador_excel import analizar, armar_jornadas, normalizar_area
 from servicios.motor_evaluacion import evaluar_rango
 
 router = APIRouter(prefix="/api/v1/imports", tags=["Importación"])
+logger = logging.getLogger("dcna")
 
 
 def _get_or_create_area(db: Session, nombre: Optional[str]):
@@ -97,6 +100,90 @@ def _insert_solicitud(db: Session, col: Colaborador, r: dict):
     ))
 
 
+def _to_time(v):
+    from datetime import time as _time
+
+    if isinstance(v, _time):
+        return v
+    if isinstance(v, str):
+        parts = v.strip().split(":")
+        h = int(parts[0])
+        m = int(parts[1]) if len(parts) > 1 else 0
+        s = int(float(parts[2])) if len(parts) > 2 else 0
+        return _time(h, m, s)
+    return v
+
+
+def _upsert_turno(db: Session, col: Colaborador, r: dict):
+    from datetime import date as _date
+
+    fecha = r["fecha"]
+    if isinstance(fecha, str):
+        fecha = _date.fromisoformat(fecha)
+
+    hora_ent = _to_time(r["horaEntrada"])
+    hora_sal = _to_time(r["horaSalida"])
+    cruza = bool(r.get("cruzaMedianoche", False))
+    es_cambio = bool(r.get("esCambioAprobado", False))
+    codigo = r.get("codigoTurno") or "TURNO"
+
+    existente = (
+        db.query(TurnoAsignado)
+        .filter(
+            TurnoAsignado.idColaborador == col.idColaborador,
+            TurnoAsignado.fecha == fecha,
+        )
+        .first()
+    )
+    if existente:
+        if existente.esCambioAprobado and not es_cambio:
+            return
+        existente.codigoTurno = codigo
+        existente.horaEntrada = hora_ent
+        existente.horaSalida = hora_sal
+        existente.cruzaMedianoche = cruza
+        existente.esCambioAprobado = es_cambio
+        db.flush()
+    else:
+        db.add(TurnoAsignado(
+            idColaborador=col.idColaborador,
+            fecha=fecha,
+            codigoTurno=codigo,
+            horaEntrada=hora_ent,
+            horaSalida=hora_sal,
+            cruzaMedianoche=cruza,
+            esCambioAprobado=es_cambio,
+        ))
+        db.flush()
+
+
+def _upsert_consolidado(db: Session, col: Colaborador, r: dict, periodo_fallback: Optional[str]):
+    periodo = r.get("periodo") or periodo_fallback or "desconocido"
+    periodo = str(periodo)[:7]
+    existing = (
+        db.query(ConsolidadoHorasMensual)
+        .filter(
+            ConsolidadoHorasMensual.idColaborador == col.idColaborador,
+            ConsolidadoHorasMensual.periodo == periodo,
+        )
+        .first()
+    )
+    if existing is None:
+        db.add(ConsolidadoHorasMensual(
+            idColaborador=col.idColaborador,
+            periodo=periodo,
+            horasSuplementarias=float(r.get("horasSuplementarias") or 0.0),
+            horasExtras=float(r.get("horasExtras") or 0.0),
+            horasNocturnas=float(r.get("horasNocturnas") or 0.0),
+            observacion=r.get("observacion") or None,
+        ))
+    else:
+        existing.horasSuplementarias = float(r.get("horasSuplementarias") or 0.0)
+        existing.horasExtras = float(r.get("horasExtras") or 0.0)
+        existing.horasNocturnas = float(r.get("horasNocturnas") or 0.0)
+        existing.observacion = r.get("observacion") or None
+
+
 @router.post("/preview")
 async def preview(
     archivo: Optional[UploadFile] = File(None),
@@ -144,8 +231,6 @@ async def confirm(
         raise HTTPException(400, str(e))
 
     tipo = resultado["tipo"]
-    if tipo == "Turnos":
-        raise HTTPException(400, "Importación de turnos pendiente de plantilla Excel estandarizada.")
 
     fechas = set()
     procesados = 0
@@ -158,14 +243,29 @@ async def confirm(
                 _upsert_marcacion(db, col, j)
                 fechas.add(j["fecha"])
                 procesados += 1
-        elif tipo in ("Permiso", "HoraExtra"):
+        elif tipo in ("Permiso", "HoraExtra", "Vacaciones"):
             for r in resultado["registros"]:
                 col = _get_or_create_colab(db, r["id"], r.get("nombre", ""), "")
                 _insert_solicitud(db, col, r)
                 fechas.add(r["fechaInicio"])
+                fechas.add(r["fechaFin"])
+                procesados += 1
+        elif tipo == "Turnos":
+            for r in resultado["registros"]:
+                col = _get_or_create_colab(db, r["id"], r.get("nombre", ""), "")
+                _upsert_turno(db, col, r)
+                fecha = r["fecha"]
+                if isinstance(fecha, str):
+                    from datetime import date as _date
+                    fecha = _date.fromisoformat(fecha)
+                fechas.add(fecha)
                 procesados += 1
         elif tipo == "ConsolidadoHoras":
-            procesados = len(resultado["registros"])
+            periodo_res = resultado.get("periodo")
+            for r in resultado["registros"]:
+                col = _get_or_create_colab(db, r["id"], r.get("nombre", ""), r.get("departamento", ""))
+                _upsert_consolidado(db, col, r, periodo_res)
+                procesados += 1
 
         db.add(CargaArchivo(
             tipoReporte=tipo,
@@ -174,14 +274,15 @@ async def confirm(
         ))
 
         evaluacion = None
-        if fechas and tipo in ("Marcaciones", "Permiso", "HoraExtra"):
+        if fechas and tipo in ("Marcaciones", "Permiso", "HoraExtra", "Vacaciones", "Turnos"):
             desde = min(fechas) - timedelta(days=1)
             hasta = max(fechas) + timedelta(days=1)
             if (hasta - desde).days > 45:
                 desde = hasta - timedelta(days=45)
             evaluacion = evaluar_rango(db, desde, hasta, commit=False)
         db.commit()
-    except Exception:
+    except Exception as e:
+        logger.exception("Error confirm import: %s", e)
         db.rollback()
         raise HTTPException(status_code=500, detail="No se pudo confirmar la importación.")
 
