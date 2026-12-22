@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from base_datos import obtener_db
 from entidad.tablas import (
-    Area, Colaborador, ConfiguracionReglas, MovimientoPersonal,
+    Area, Colaborador, ConfiguracionReglas, Feriado, MovimientoPersonal,
     RegistroAsistenciaEvaluada, Usuario,
 )
 from seguridad import exigir_rol, generar_hash
@@ -452,5 +452,42 @@ def actualizar_config(data: ConfigIn, usuario=Depends(exigir_rol("DO")), db: Ses
     cfg.toleranciaAtrasoMin = data.toleranciaAtrasoMin
     cfg.reglaHorasExtras = data.reglaHorasExtras
     cfg.columnasPlantillaNomina = data.columnasPlantillaNomina
+    db.commit()
+    return {"ok": True}
+
+
+class FeriadoIn(BaseModel):
+    fecha: date
+    descripcion: str
+
+
+@router.get("/feriados")
+def listar_feriados(usuario=Depends(exigir_rol("DO")), db: Session = Depends(obtener_db)):
+    filas = db.query(Feriado).order_by(Feriado.fecha.asc()).all()
+    return [{"fecha": str(f.fecha), "descripcion": f.descripcion} for f in filas]
+
+
+@router.post("/feriados")
+def crear_feriado(data: FeriadoIn, usuario=Depends(exigir_rol("DO")), db: Session = Depends(obtener_db)):
+    desc = data.descripcion.strip()
+    if not desc:
+        raise HTTPException(400, "La descripción del feriado es obligatoria.")
+    if db.query(Feriado).filter(Feriado.fecha == data.fecha).first():
+        raise HTTPException(400, "Ya existe un feriado registrado para esa fecha.")
+    db.add(Feriado(fecha=data.fecha, descripcion=desc))
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/feriados/{fecha_str}")
+def eliminar_feriado(fecha_str: str, usuario=Depends(exigir_rol("DO")), db: Session = Depends(obtener_db)):
+    try:
+        fecha_obj = date.fromisoformat(fecha_str)
+    except ValueError:
+        raise HTTPException(400, "Formato de fecha inválido. Use YYYY-MM-DD.")
+    fer = db.query(Feriado).filter(Feriado.fecha == fecha_obj).first()
+    if not fer:
+        raise HTTPException(404, "Feriado no encontrado.")
+    db.delete(fer)
     db.commit()
     return {"ok": True}

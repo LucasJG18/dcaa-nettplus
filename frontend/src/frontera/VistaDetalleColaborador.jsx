@@ -169,6 +169,14 @@ export default function VistaDetalleColaborador({
       });
     }
 
+    if (detalleApi.feriado?.esFeriado) {
+      novedadesLista.unshift({
+        tipo: 'ok',
+        titulo: 'Día feriado',
+        descripcion: detalleApi.feriado.descripcion || `Feriado registrado para ${detalleApi.fecha}.`,
+      });
+    }
+
     return {
       id: empleadoSeleccionado.id,
       cedula: detalleApi.colaborador?.cedula || empleadoSeleccionado.cedula,
@@ -717,7 +725,12 @@ export default function VistaDetalleColaborador({
                 <div style={{ marginTop: '1rem', display: 'grid', gap: '0.6rem', fontSize: '0.78rem', color: '#334155' }}>
                   <div><strong>Turno vigente:</strong> {detalleApi?.turno ? `${detalleApi.turno.codigo} (${detalleApi.turno.entrada} – ${detalleApi.turno.salida})` : 'Sin turno asignado'}</div>
                   <div><strong>Marcas agrupadas del día:</strong> {detalleApi?.marcacion ? `${detalleApi.marcacion.entrada || '—'} / ${detalleApi.marcacion.salida || '—'}` : 'Sin marcas'}</div>
-                  <div><strong>Tolerancia aplicada:</strong> {detalleApi?.evaluacion?.toleranciaAtrasoMin ?? 5} min</div>
+                  <div><strong>Tolerancia aplicada:</strong> {detalleApi?.toleranciaAtrasoMin ?? detalleApi?.evaluacion?.toleranciaAtrasoMin ?? 5} min</div>
+                  {detalleApi?.feriado?.esFeriado && (
+                    <span style={{ justifySelf: 'start', background: '#EFF6FF', color: '#1D4ED8', padding: '0.25rem 0.55rem', borderRadius: 999, fontWeight: 700 }}>
+                      Día feriado: {detalleApi.feriado.descripcion}
+                    </span>
+                  )}
                   {detalleApi?.turno?.cruzaMedianoche && (
                     <span style={{ justifySelf: 'start', background: '#DBEAFE', color: '#1D4ED8', padding: '0.25rem 0.55rem', borderRadius: 999, fontWeight: 700 }}>
                       Salida post-medianoche asociada al día anterior

@@ -48,7 +48,7 @@ const METRICAS_CONFIG = [
     id: 'justificados',
     label: 'Justificados',
     keyVal: 'justificados',
-    textoMeta: 'Permisos / Vac.',
+    textoMeta: 'Permisos / Vac. / Fer.',
     iconBg: '#F0FDF4',
     iconColor: '#73B542',
     pillBg: '#DCFCE7',
@@ -70,6 +70,7 @@ const ESTADOS_ASISTENCIA = [
   'Ausente',
   'Permiso',
   'Vacaciones',
+  'Feriado',
   'Incompleta',
   'SinTurno',
 ];
@@ -112,6 +113,9 @@ function IconoMetrica({ id }) {
 
 function getBadgeClaseStyle(clase = '') {
   const norm = clase.toLowerCase();
+  if (norm.includes('feriad')) {
+    return { background: '#EFF6FF', color: '#1D4ED8' };
+  }
   if (norm.includes('grave') || norm.includes('ausent')) {
     return { background: '#FEE2E2', color: '#B91C1C' };
   }
@@ -126,7 +130,7 @@ function clasificarFila(f) {
   if (est === 'Atraso') return 'atrasos';
   if (est === 'Ausente') return 'ausencias';
   if (est === 'Incompleta' || est === 'SinTurno') return 'incompletas';
-  if (est === 'Permiso' || est === 'Vacaciones') return 'justificados';
+  if (est === 'Permiso' || est === 'Vacaciones' || est === 'Feriado') return 'justificados';
   if (Number(f.horasExtras || 0) > 0) return 'horas_extras';
   return 'presentes';
 }
@@ -227,7 +231,7 @@ export default function VistaDashboardDiario({
       incompletas: (kpisApi.incompletas ?? 0) + (kpisApi.sinTurno ?? 0),
       horasExtras: countHorasExtras,
       horasExtrasTotalHoras: kpisApi.horasExtras ?? 0,
-      justificados: (kpisApi.permisos ?? 0) + (kpisApi.vacaciones ?? 0),
+      justificados: (kpisApi.permisos ?? 0) + (kpisApi.vacaciones ?? 0) + (kpisApi.feriados ?? 0),
       presentes: kpisApi.presentes ?? 0,
       totalPlantilla: filasApi.length,
       metaMensual: 95,
@@ -1144,7 +1148,12 @@ export default function VistaDashboardDiario({
               <div style={{ fontSize: '0.78rem', color: '#374151', display: 'flex', flexDirection: 'column', gap: '0.35rem', background: '#F8FAFC', padding: '0.85rem', borderRadius: 12 }}>
                 <div><strong>Turno:</strong> {detalleModal.turno ? `${detalleModal.turno.codigo} (${detalleModal.turno.entrada} – ${detalleModal.turno.salida})` : 'Sin turno asignado'}</div>
                 <div><strong>Marcas agrupadas del día:</strong> {detalleModal.marcacion ? `${detalleModal.marcacion.entrada || '—'} / ${detalleModal.marcacion.salida || '—'}` : 'Sin marcas'}</div>
-                <div><strong>Tolerancia aplicada:</strong> {detalleModal.evaluacion?.toleranciaAtrasoMin ?? 5} min</div>
+                <div><strong>Tolerancia aplicada:</strong> {detalleModal.toleranciaAtrasoMin ?? detalleModal.evaluacion?.toleranciaAtrasoMin ?? 5} min</div>
+                {detalleModal.feriado?.esFeriado && (
+                  <span style={{ alignSelf: 'flex-start', marginTop: 4, background: '#EFF6FF', color: '#1D4ED8', padding: '0.25rem 0.55rem', borderRadius: 999, fontWeight: 700 }}>
+                    Día feriado: {detalleModal.feriado.descripcion}
+                  </span>
+                )}
                 {detalleModal.turno?.cruzaMedianoche && <span style={{ alignSelf: 'flex-start', marginTop: 4, background: '#DBEAFE', color: '#1D4ED8', padding: '0.25rem 0.55rem', borderRadius: 999, fontWeight: 700 }}>Salida post-medianoche asociada al día anterior</span>}
                 <div><strong>Atraso:</strong> {detalleModal.evaluacion?.minutosAtraso ?? 0} min · <strong>HE aprobadas:</strong> {detalleModal.evaluacion?.horasExtras ?? 0} h</div>
                 <div><strong>Solicitudes:</strong> {detalleModal.solicitudes?.length || 0}</div>

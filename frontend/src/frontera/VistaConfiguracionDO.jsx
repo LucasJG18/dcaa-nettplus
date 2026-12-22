@@ -55,6 +55,72 @@ export default function VistaConfiguracionDO() {
   const [dragIndex, setDragIndex] = useState(null);
   const [guardadoOk, setGuardadoOk] = useState(false);
 
+  const [feriados, setFeriados] = useState([]);
+  const [nuevoFeriadoFecha, setNuevoFeriadoFecha] = useState('');
+  const [nuevoFeriadoDesc, setNuevoFeriadoDesc] = useState('');
+  const [feriadosError, setFeriadosError] = useState(null);
+  const [guardandoFeriado, setGuardandoFeriado] = useState(false);
+
+  const cargarFeriados = async () => {
+    setFeriadosError(null);
+    try {
+      const res = await peticionApi('/api/v1/do/feriados');
+      setFeriados(Array.isArray(res) ? res : []);
+    } catch (err) {
+      setFeriadosError(err.message || 'No se pudieron cargar los feriados.');
+    }
+  };
+
+  useEffect(() => {
+    let activo = true;
+    peticionApi('/api/v1/do/feriados')
+      .then((res) => {
+        if (activo) setFeriados(Array.isArray(res) ? res : []);
+      })
+      .catch((err) => {
+        if (activo) setFeriadosError(err.message || 'No se pudieron cargar los feriados.');
+      });
+    return () => {
+      activo = false;
+    };
+  }, []);
+
+  const agregarFeriado = async (e) => {
+    e.preventDefault();
+    if (!nuevoFeriadoFecha || !nuevoFeriadoDesc.trim()) {
+      setFeriadosError('Ingresa la fecha y descripción del feriado.');
+      return;
+    }
+    setGuardandoFeriado(true);
+    setFeriadosError(null);
+    try {
+      await peticionApi('/api/v1/do/feriados', {
+        method: 'POST',
+        body: JSON.stringify({
+          fecha: nuevoFeriadoFecha,
+          descripcion: nuevoFeriadoDesc.trim(),
+        }),
+      });
+      setNuevoFeriadoFecha('');
+      setNuevoFeriadoDesc('');
+      await cargarFeriados();
+    } catch (err) {
+      setFeriadosError(err.message || 'No se pudo agregar el feriado.');
+    } finally {
+      setGuardandoFeriado(false);
+    }
+  };
+
+  const eliminarFeriado = async (fecha) => {
+    setFeriadosError(null);
+    try {
+      await peticionApi(`/api/v1/do/feriados/${fecha}`, { method: 'DELETE' });
+      await cargarFeriados();
+    } catch (err) {
+      setFeriadosError(err.message || 'No se pudo eliminar el feriado.');
+    }
+  };
+
   useEffect(() => {
     let activo = true;
     setCargando(true);
@@ -601,6 +667,130 @@ export default function VistaConfiguracionDO() {
         </section>
       </div>
       )}
+
+      {/* TARJETA DE FERIADOS */}
+      <section className="bento-card">
+        <div style={{ marginBottom: '1rem' }}>
+          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#243385' }}>
+            Feriados
+          </h3>
+          <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.77rem', color: '#6B7280' }}>
+            Los días registrados como feriado se evalúan con estado <strong>Feriado</strong> cuando no hay marcación.
+          </p>
+        </div>
+
+        {feriadosError && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '0.85rem',
+              padding: '0.65rem 0.9rem',
+              borderRadius: 12,
+              background: '#FFF1F2',
+              border: '1px solid #FECDD3',
+              color: '#9F1239',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+            }}
+          >
+            {feriadosError}
+          </div>
+        )}
+
+        <form
+          onSubmit={agregarFeriado}
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', marginBottom: '1rem', alignItems: 'flex-end' }}
+        >
+          <div style={{ minWidth: 160 }}>
+            <label className="cfg-label" htmlFor="fer-fecha">Fecha</label>
+            <input
+              id="fer-fecha"
+              type="date"
+              required
+              value={nuevoFeriadoFecha}
+              onChange={(e) => setNuevoFeriadoFecha(e.target.value)}
+              className="cfg-input"
+            />
+          </div>
+          <div style={{ flex: 1, minWidth: 220 }}>
+            <label className="cfg-label" htmlFor="fer-desc">Descripción</label>
+            <input
+              id="fer-desc"
+              type="text"
+              required
+              placeholder="Ej. Independencia de Loja"
+              value={nuevoFeriadoDesc}
+              onChange={(e) => setNuevoFeriadoDesc(e.target.value)}
+              className="cfg-input"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={guardandoFeriado}
+            style={{
+              padding: '0.6rem 1.15rem',
+              borderRadius: 12,
+              border: 'none',
+              background: guardandoFeriado ? '#94A3B8' : '#73BE42',
+              color: '#FFFFFF',
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              cursor: guardandoFeriado ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {guardandoFeriado ? 'Agregando...' : '+ Agregar'}
+          </button>
+        </form>
+
+        {feriados.length > 0 ? (
+          <div style={{ display: 'grid', gap: '0.5rem' }}>
+            {feriados.map((f) => (
+              <div
+                key={f.fecha}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  padding: '0.62rem 0.9rem',
+                  borderRadius: 12,
+                  border: '1px solid #E5E7EB',
+                  background: '#F8FAFC',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#243385' }}>
+                    {f.fecha}
+                  </span>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#1F2937' }}>
+                    {f.descripcion}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => eliminarFeriado(f.fecha)}
+                  style={{
+                    border: '1px solid #FECDD3',
+                    background: '#FFF1F2',
+                    color: '#B91C1C',
+                    borderRadius: 8,
+                    padding: '0.3rem 0.65rem',
+                    fontSize: '0.74rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Eliminar
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p style={{ margin: 0, fontSize: '0.8rem', color: '#6B7280' }}>
+            No hay feriados registrados.
+          </p>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 # backend/main.py
+from datetime import date
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -7,8 +8,9 @@ from control.auth_ctrl import router as auth_router
 from control.importacion_ctrl import router as importacion_router
 from control.consulta_ctrl import router as consulta_router
 from control.nomina_ctrl import router as nomina_router
-from control.do_ctrl import router as do_router
-from entidad.tablas import Area, ConfiguracionReglas, Usuario
+from control.do_ctrl import router as do_ctrl_router
+from control.plantillas_ctrl import router as plantillas_router
+from entidad.tablas import Area, ConfiguracionReglas, Feriado, Usuario
 from seguridad import generar_hash
 
 app = FastAPI(title="DCAA Nettplus API", version="1.0.0")
@@ -45,6 +47,13 @@ def inicializar_sistema():
             ])
         if db.query(ConfiguracionReglas).count() == 0:
             db.add(ConfiguracionReglas())
+        if db.query(Feriado).count() == 0:
+            db.add_all([
+                Feriado(fecha=date(2026, 11, 2), descripcion="Día de los Difuntos"),
+                Feriado(fecha=date(2026, 11, 3), descripcion="Independencia de Cuenca"),
+                Feriado(fecha=date(2026, 12, 25), descripcion="Navidad"),
+                Feriado(fecha=date(2027, 1, 1), descripcion="Año Nuevo"),
+            ])
         db.commit()
     finally:
         db.close()
@@ -53,7 +62,8 @@ app.include_router(auth_router)
 app.include_router(importacion_router)
 app.include_router(consulta_router)
 app.include_router(nomina_router)
-app.include_router(do_router)
+app.include_router(do_ctrl_router)
+app.include_router(plantillas_router)
 
 
 @app.get("/api/health")
